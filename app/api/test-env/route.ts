@@ -3,7 +3,7 @@ import { getEnvVar } from '@/lib/env';
 
 export const runtime = 'nodejs';
 
-const KEYS = ['GROQ_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'OPENROUTER_API_KEY', 'CEREBRAS_API_KEY', 'FAL_API_KEY', 'FAL_KEY', 'HF_TOKEN', 'HUGGINGFACE_API_KEY'];
+const KEYS = ['FREELLMAPI_KEY', 'FREELLMAPI_BASE_URL', 'FREE_LLM_KEY', 'GROQ_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'OPENROUTER_API_KEY', 'CEREBRAS_API_KEY', 'FAL_API_KEY', 'FAL_KEY', 'HF_TOKEN', 'HUGGINGFACE_API_KEY'];
 
 export async function GET() {
   const status: Record<string, boolean> = {};

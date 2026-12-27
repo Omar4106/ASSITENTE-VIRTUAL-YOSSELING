@@ -100,6 +100,35 @@ Las herramientas del compositor admiten transformar una imagen adjunta (o una fo
 
 La generación de audio admite una letra opcional: el modelo intentará cantarla cuando se proporcione; sin letra puede producir una pista instrumental. Los resultados se muestran con reproductores de audio/video en el historial del chat. Las llamadas a video consumen recursos del proveedor y pueden tardar más que una generación de imagen.
 
+### Conectores (Ajustes → Conectores)
+
+Yosseling puede ejecutar acciones reales en servicios externos desde el chat:
+
+- **Gmail / Correo:** envía correos por SMTP con contraseña de aplicación o por la API de Gmail con token OAuth; con token OAuth también lista los correos recientes.
+- **GitHub:** lista y lee archivos, crea o edita archivos con commit y gestiona issues (listar/crear).
+- **Supabase:** consulta, inserta y actualiza filas de tablas mediante la API REST. Si el proyecto define `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_ANON_KEY`, el panel rellena estos datos automáticamente.
+- **Slack y Discord:** envían mensajes a canales mediante webhooks oficiales.
+- **Ollama local:** chatea y lista modelos en un Ollama local (`http://127.0.0.1:11434`). En modo `CONNECTOR_HUB_MODE=hybrid`, si el endpoint local no responde o estás en Vercel (`VERCEL=1`), usa automáticamente `GROQ_API_KEY` como respaldo. Configura `DEFAULT_OLLAMA_URL` y `DEFAULT_OLLAMA_MODEL` para personalizar. En Vercel, conmutará silenciosamente al modo nube si Ollama no está disponible.
+- **Personalizados (REST / Webhook / MCP):** se crean desde el modal **Agregar conector personalizado** con autenticación Bearer, API key, Basic, cabeceras propias o secreto de webhook. Las acciones son test, ejecutar petición HTTP/JSON-RPC y, en webhooks, recibir eventos.
+
+### Usar Yosseling sin cuenta
+
+El chat, agente, voz, cámara, búsqueda, multimedia y documentos admiten invitados. Para que el acceso sea público, deja vacía la lista opcional `YOSSELING_ALLOWED_USER_IDS`. Las solicitudes de invitados consumen cuota de los proveedores configurados en el servidor. El límite básico se aplica por IP y por instancia. Configura también un presupuesto en la pasarela y límites de tráfico en Vercel.
+
+Para conectar cuentas, compartir o coeditar, activa **Allow anonymous sign-ins** en [Supabase Auth](https://supabase.com/docs/guides/auth/auth-anonymous). El navegador solicita una identidad temporal al usar una de esas funciones, sin pedir correo ni contraseña. Revisa las políticas de las tablas porque Supabase asigna el rol `authenticated` a los invitados. Configura las migraciones de proyectos y conectores, incluida `20261227010000_restrict_connector_storage.sql`, y las variables de servidor de `.env.example`.
+
+Las credenciales de cada conector se guardan cifradas en el servidor y separadas por usuario. Gmail y GitHub solicitan sus propios permisos. En un dispositivo compartido, desvincula los servicios externos antes de dejar el navegador a otra persona. Al borrar cookies se puede perder el acceso a ese espacio anónimo.
+
+**Chat con herramientas:** si el modelo responde con el JSON interno `{"tool","action","args","needs_confirmation"}`, el servidor ejecuta la acción con las credenciales del espacio privado actual, reinyecta el resultado `[TOOL_RESULT]` al modelo y responde con el bloque final `✅ **<Conector> · <Acción>** — <resumen>`. Las acciones destructivas o de alto impacto piden confirmación (`⚠️ **Confirmación requerida — ...**`).
+
+**Endpoints:**
+- `POST /api/connectors/execute` — ejecución server-side con rate-limit y auditoría.
+- `GET/POST/PATCH/DELETE /api/connectors` — CRUD de conectores cifrados del usuario autenticado (admite identidad anónima).
+- `GET /api/connectors/callback/:provider` — callback OAuth dinámico (`gmail`, `github`) basado en `getBaseUrl(req)`, o receptor de webhooks personalizados.
+- `GET /api/health/connectors` — entorno detectado (`local`, `ngrok`, `vercel`), `baseUrl` activa y estado de cada conector.
+
+**Variables de entorno necesarias** (ver `.env.example`): `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `ENCRYPTION_KEY`, `GROQ_API_KEY`, `FREELLMAPI_BASE_URL`, `FREELLMAPI_KEY` y, opcionalmente, `PUBLIC_APP_URL`, `CONNECTOR_HUB_MODE`, `DEFAULT_SUPABASE_URL`, `DEFAULT_SUPABASE_KEY`, `DEFAULT_SLACK_WEBHOOK`, `DEFAULT_DISCORD_WEBHOOK`, `DEFAULT_OLLAMA_URL`, `DEFAULT_OLLAMA_MODEL`, `GOOGLE_CLIENT_ID/SECRET` y `GITHUB_CLIENT_ID/SECRET`. Aplica la migración `supabase/migrations/20261222000000_create_user_connectors.sql` antes de usar el almacenamiento cifrado. Para OAuth de Gmail/GitHub, registra como redirect URI `<tu-url-pública>/api/connectors/callback/<provider>`.
+
 ### Workspace en la nube, GitHub y coedición
 
 - Los artefactos del Canvas se abren automáticamente solo cuando el prompt solicita crear o modificar explícitamente un documento, archivo, gráfica, código o app.

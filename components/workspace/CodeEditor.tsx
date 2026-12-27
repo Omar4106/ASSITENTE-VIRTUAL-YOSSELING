@@ -30,7 +30,10 @@ export function CodeEditor({ className, inputRef, onSelection, readOnly = true }
   const activeWorkspaceFile = useAppStore((state) => state.activeWorkspaceFile);
   const setWorkspaceFiles = useAppStore((state) => state.setWorkspaceFiles);
   const activeFile = workspaceFiles.find((file) => file.id === activeWorkspaceFile);
-  const [code, setCode] = useState(activeFile?.content ?? '');
+  const [draft, setDraft] = useState<{ id: string; base: string; value: string } | null>(null);
+  const isCurrentDraft = draft && activeFile?.id === draft.id && activeFile.content === draft.base;
+  const code = isCurrentDraft ? draft.value : (activeFile?.content ?? '');
+  if (draft && !isCurrentDraft) setDraft(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const highlightRef = useRef<HTMLDivElement>(null);
   const language = useMemo(
@@ -39,20 +42,25 @@ export function CodeEditor({ className, inputRef, onSelection, readOnly = true }
   );
   const lineCount = Math.max(1, code.split('\n').length);
 
-  useEffect(() => {
-    setCode(activeFile?.content ?? '');
-  }, [activeFile?.content, activeFile?.id]);
+  const pendingSave = useRef<(() => void) | null>(null);
+  // No perder los últimos caracteres al pasar directamente de Editar a Exportar.
+  useEffect(() => () => pendingSave.current?.(), [activeFile?.id]);
 
   useEffect(() => {
+    pendingSave.current = null;
     if (!activeFile || readOnly || code === activeFile.content) return;
-    const timeoutId = window.setTimeout(() => {
+    const save = () => {
+      if (pendingSave.current !== save) return;
+      pendingSave.current = null;
       const currentFiles = useAppStore.getState().workspaceFiles;
       setWorkspaceFiles(currentFiles.map((file) => (
-        file.id === activeFile.id
+        file.id === activeFile.id && file.content === activeFile.content
           ? { ...file, content: code, isModified: true, updatedAt: Date.now() }
           : file
       )));
-    }, 350);
+    };
+    pendingSave.current = save;
+    const timeoutId = window.setTimeout(save, 350);
     return () => window.clearTimeout(timeoutId);
   }, [activeFile, code, readOnly, setWorkspaceFiles]);
 
@@ -73,7 +81,7 @@ export function CodeEditor({ className, inputRef, onSelection, readOnly = true }
           <div
             ref={highlightRef}
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 overflow-hidden"
+            className="pointer-events-none absolute inset-0 hidden overflow-hidden sm:block"
           >
             <SyntaxHighlighter
               language={language}
@@ -98,7 +106,7 @@ export function CodeEditor({ className, inputRef, onSelection, readOnly = true }
 
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 left-0 w-[46px] overflow-hidden bg-[#1e1e1e] pt-3 text-right font-mono text-[11px] leading-[21px] text-[#858585]"
+            className="pointer-events-none absolute inset-y-0 left-0 hidden sm:block w-[46px] overflow-hidden bg-[#1e1e1e] pt-3 text-right font-mono text-[11px] leading-[21px] text-[#858585]"
           >
             {Array.from({ length: lineCount }, (_, index) => (
               <div key={index} className="pr-2">{index + 1}</div>
@@ -111,7 +119,8 @@ export function CodeEditor({ className, inputRef, onSelection, readOnly = true }
               if (inputRef) inputRef.current = element;
             }}
             value={code}
-            onChange={(event) => setCode(event.target.value)}
+            onChange={(event) => setDraft({ id: activeFile.id, base: activeFile.content, value: event.target.value })}
+            onBlur={() => pendingSave.current?.()}
             onScroll={syncScroll}
             onSelect={onSelection}
             onClick={onSelection}
@@ -119,13 +128,11 @@ export function CodeEditor({ className, inputRef, onSelection, readOnly = true }
             readOnly={readOnly}
             aria-label={activeFile.path}
             className={cn(
-              'absolute inset-0 h-full w-full resize-none overflow-auto bg-transparent py-3 pl-[58px] pr-4 font-mono text-[12px] leading-[21px] outline-none',
+              'absolute inset-0 h-full w-full resize-none overflow-auto bg-transparent py-3 pl-4 sm:pl-[58px] pr-4 font-mono text-base text-slate-100 sm:text-[12px] sm:text-transparent leading-[21px] outline-none',
               readOnly ? 'cursor-default' : 'cursor-text',
             )}
             style={{
-              color: 'transparent',
               caretColor: '#f4f4f5',
-              WebkitTextFillColor: 'transparent',
               whiteSpace: 'pre-wrap',
               overflowWrap: 'break-word',
               tabSize: 2,

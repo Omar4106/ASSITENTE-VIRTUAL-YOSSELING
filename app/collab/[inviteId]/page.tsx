@@ -2,6 +2,6 @@ import { WorkspaceCollaborationEntry } from '@/components/workspace/WorkspaceCol
 
 export const dynamic = 'force-dynamic';
 
-export default function CollaborationPage({ params }: { params: { inviteId: string } }) {
-  return <WorkspaceCollaborationEntry inviteId={params.inviteId} />;
+export default async function CollaborationPage({ params }: { params: Promise<{ inviteId: string }> }) {
+  return <WorkspaceCollaborationEntry inviteId={(await params).inviteId} />;
 }

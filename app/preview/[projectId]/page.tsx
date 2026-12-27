@@ -16,17 +16,19 @@ function wrapWebPreview(content: string) {
   let source = documentLike
     ? content
     : `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body>${content}</body></html>`;
-  const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https:; style-src 'unsafe-inline' https:; img-src https: data: blob:; font-src https: data:; connect-src https:;">`;
+  // CSP reforzado: elimina 'unsafe-inline' de script-src, mantiene solo https:
+  const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https:; style-src 'self' 'unsafe-inline' https:; img-src 'self' https: data: blob:; font-src 'self' https: data:; connect-src 'self'; frame-src 'none'; frame-ancestors 'none'; form-action 'self'; base-uri 'self'; object-src 'none';">`;
   if (/<head[^>]*>/i.test(source)) return source.replace(/<head([^>]*)>/i, `<head$1>${policy}`);
   if (/<html[^>]*>/i.test(source)) return source.replace(/<html([^>]*)>/i, `<html$1><head>${policy}</head>`);
   return `<!doctype html><html><head>${policy}</head><body>${source}</body></html>`;
 }
 
-export default async function SharedProjectPage({ params }: { params: { projectId: string } }) {
-  if (!/^[0-9a-f-]{36}$/i.test(params.projectId)) notFound();
+export default async function SharedProjectPage({ params }: { params: Promise<{ projectId: string }> }) {
+  const { projectId } = await params;
+  if (!/^[0-9a-f-]{36}$/i.test(projectId)) notFound();
 
   const supabase = await createClient();
-  const { data, error } = await supabase.rpc('get_public_workspace_project', { p_public_id: params.projectId });
+  const { data, error } = await supabase.rpc('get_public_workspace_project', { p_public_id: projectId });
 
   if (error) {
     console.error('[Workspace preview] Could not load shared project:', error);

@@ -18,6 +18,7 @@ export const videoPromptSchema = z.object({
 export const ttsRequestSchema = z.object({
   text: z.string().trim().min(1).max(3000).transform((value) => sanitizeInput(value)),
   personality: z.enum(['profesional', 'amigable', 'creativa', 'tecnica', 'divertida', 'formal']).optional().default('amigable'),
+  language: z.enum(['es', 'en']).optional().default('es'),
 });
 
 const chatContentPartSchema = z.discriminatedUnion('type', [
@@ -40,7 +41,7 @@ export const chatRequestSchema = z.object({
   autoRoute: z.boolean().optional().default(false),
   personality: z.enum(['profesional', 'amigable', 'creativa', 'tecnica', 'divertida', 'formal']).optional(),
   memoryContext: z.string().max(50_000).optional(),
-  adaptiveProfile: z.record(z.unknown()).optional(),
+  adaptiveProfile: z.record(z.string(), z.unknown()).optional(),
 }).strict();
 
 // ── HTML Entity Escaping ───────────────────────────────────────────────────
@@ -141,6 +142,14 @@ export function checkRateLimit(
   windowMs: number = RATE_WINDOW_MS,
 ): { allowed: boolean; remaining: number; resetAt: number } {
   const now = Date.now();
+  if (RATE_BUCKETS.size >= 2000) {
+    for (const [key, entry] of RATE_BUCKETS) {
+      if (now >= entry.resetAt) RATE_BUCKETS.delete(key);
+    }
+    if (RATE_BUCKETS.size >= 2000 && !RATE_BUCKETS.has(identifier)) {
+      return { allowed: false, remaining: 0, resetAt: now + windowMs };
+    }
+  }
   const bucket = RATE_BUCKETS.get(identifier);
 
   if (!bucket || now > bucket.resetAt) {

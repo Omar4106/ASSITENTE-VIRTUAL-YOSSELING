@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Image as ImageIcon, Eye, FileSearch, Volume2, Mic, Globe, Printer, FileText, ChevronDown, SlidersHorizontal, Gauge, Languages, Palette, Type, Brain, X, Zap, Activity, CircleCheck as CheckCircle2, CircleAlert as AlertCircle, ArrowRight, Square, Play, Pause } from 'lucide-react';
 import { useAppStore, useActiveChat } from '@/lib/store';
@@ -24,8 +24,34 @@ const FONT_SIZES = [
   { label: 'Grande',  value: 'large' },
 ] as const;
 
+const Section = ({ activeSection, setActiveSection, id, title, children }: {
+  activeSection: string | null; setActiveSection: (id: string | null) => void; id: string; title: string; children: React.ReactNode }) => (
+    <div className="border-b border-white/[0.06]">
+      <button
+        aria-expanded={activeSection === id}
+        onClick={() => setActiveSection(activeSection === id ? null : id)}
+        className="w-full flex items-center justify-between px-4 py-3 hover:bg-white/5 transition-colors"
+      >
+        <span className="text-xs font-semibold text-[#B3B3B3] uppercase tracking-wider">{title}</span>
+        <ChevronDown size={14} className={cn('text-[#B3B3B3] transition-transform', activeSection === id && 'rotate-180')} />
+      </button>
+      <AnimatePresence>
+        {activeSection === id && (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            className="overflow-hidden"
+          >
+            <div className="pb-3">{children}</div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+
+
 export function ToolsPanel() {
-  const [isMounted, setIsMounted] = useState(false);
   const {
     settings, updateSettings, memory, pendingFiles,
     sendMessage, isSpeaking, rightPanelOpen, setRightPanelOpen,
@@ -35,9 +61,6 @@ export function ToolsPanel() {
   const { speak, stopSpeaking, pauseSpeaking, resumeSpeaking, startListening, voiceState } = useVoice();
   const [activeSection, setActiveSection] = useState<string | null>('tools');
 
-  useEffect(() => {
-    setIsMounted(true);
-  }, []);
 
   const handleTool = (action: string) => {
     const prompts: Record<string, string> = {
@@ -65,35 +88,6 @@ export function ToolsPanel() {
     if (prompt !== undefined) sendMessage(prompt);
   };
 
-  const Section = ({ id, title, children }: { id: string; title: string; children: React.ReactNode }) => (
-    <div className="border-b border-white/[0.06]">
-      <button
-        onClick={() => setActiveSection(activeSection === id ? null : id)}
-        className="w-full flex items-center justify-between px-4 py-3 hover:bg-white/5 transition-colors"
-      >
-        <span className="text-xs font-semibold text-[#B3B3B3] uppercase tracking-wider">{title}</span>
-        <ChevronDown size={14} className={cn('text-[#B3B3B3] transition-transform', activeSection === id && 'rotate-180')} />
-      </button>
-      <AnimatePresence>
-        {activeSection === id && (
-          <motion.div
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: 'auto', opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            className="overflow-hidden"
-          >
-            <div className="pb-3">{children}</div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
-  );
-
-
-  if (!isMounted) {
-    return <div className="p-6 text-zinc-400">Cargando herramienta...</div>;
-  }
-
   return (
     <motion.aside
       initial={false}
@@ -111,7 +105,7 @@ export function ToolsPanel() {
       <div className="flex-1 overflow-y-auto">
 
         {/* Centro IA */}
-        <Section id="ai-center" title="Centro IA">
+        <Section activeSection={activeSection} setActiveSection={setActiveSection} id="ai-center" title="Centro IA">
           <div className="px-3 space-y-2.5">
             {/* Status */}
             <div className="flex items-center gap-2 p-2 rounded-lg bg-white/[0.03]">
@@ -156,7 +150,7 @@ export function ToolsPanel() {
         </Section>
 
         {/* Tools */}
-        <Section id="tools" title="Herramientas">
+        <Section activeSection={activeSection} setActiveSection={setActiveSection} id="tools" title="Herramientas">
           <div className="grid grid-cols-2 gap-2 px-3">
             {TOOLS.map(tool => (
               <motion.button
@@ -165,7 +159,7 @@ export function ToolsPanel() {
                 whileTap={{ scale: 0.97 }}
                 onClick={() => handleTool(tool.action)}
                 title={tool.hint}
-                className="flex flex-col items-center gap-2 p-3 rounded-xl bg-[#171923] border border-white/[0.06] hover:border-purple-500/20 hover:bg-purple-500/5 transition-all"
+                className="flex flex-col items-center gap-2 p-3 rounded-xl bg-[#171923] border border-white/[0.06] hover:border-purple-500/20 hover:bg-purple-500/5 transition-colors"
               >
                 <div className="p-2 rounded-lg" style={{ background: tool.color + '20', color: tool.color }}>
                   {tool.icon}
@@ -179,7 +173,7 @@ export function ToolsPanel() {
 
         {/* Voice controls */}
         {isSpeaking && (
-          <Section id="voice" title="Control de voz">
+          <Section activeSection={activeSection} setActiveSection={setActiveSection} id="voice" title="Control de voz">
             <div className="px-3 space-y-2">
               <div className="flex items-center gap-2">
                 <div className="flex-1 h-1.5 bg-white/10 rounded-full overflow-hidden">
@@ -211,7 +205,7 @@ export function ToolsPanel() {
         )}
 
         {/* Files */}
-        <Section id="files" title="Archivos adjuntos">
+        <Section activeSection={activeSection} setActiveSection={setActiveSection} id="files" title="Archivos adjuntos">
           <div className="px-3 space-y-2">
             {pendingFiles.length === 0 ? (
               <p className="text-xs text-[#B3B3B3]/50 py-2">Sin archivos adjuntos</p>
@@ -232,7 +226,7 @@ export function ToolsPanel() {
         </Section>
 
         {/* Quick settings */}
-        <Section id="settings" title="Configuración rápida">
+        <Section activeSection={activeSection} setActiveSection={setActiveSection} id="settings" title="Configuración rápida">
           <div className="px-3 space-y-2">
             <div className="flex items-center justify-between py-1.5 px-2 rounded-lg hover:bg-white/5">
               <div className="flex items-center gap-2 text-[#B3B3B3]">
@@ -277,7 +271,7 @@ export function ToolsPanel() {
         </Section>
 
         {/* Memory */}
-        <Section id="memory" title="Memoria">
+        <Section activeSection={activeSection} setActiveSection={setActiveSection} id="memory" title="Memoria">
           <div className="px-3 space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-[#B3B3B3]">

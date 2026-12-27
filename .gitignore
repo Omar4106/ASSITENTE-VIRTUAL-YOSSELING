@@ -34,3 +34,27 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Private or generated files (never publish)
+.env*
+!.env.example
+*.log
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.sqlite
+*.db
+*.xlsx
+*.csv
+*.pdf
+*.docx
+.continue/
+graphify-out/
+.vercel/
+cluster_output.txt
+graphify_output.txt
+informe.txt
+output.txt

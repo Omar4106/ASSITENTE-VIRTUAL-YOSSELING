@@ -1,18 +1,31 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { Battery, Check, Clipboard, Download, HardDrive, Network, Settings, ShieldCheck, Wrench } from 'lucide-react';
+import {
+  AlertCircle,
+  Battery,
+  Check,
+  Clipboard,
+  Download,
+  HardDrive,
+  Network,
+  Settings,
+  ShieldCheck,
+  Sparkles,
+  Wrench,
+} from 'lucide-react';
 
 type Device = 'windows' | 'linux' | 'laptop' | 'android' | 'tablet';
 type Issue = 'slow' | 'storage' | 'network' | 'drivers' | 'battery';
+type CopyStatus = 'idle' | 'ok' | 'error';
 
-const DEVICES: Array<{ value: Device; label: string }> = [
-  { value: 'windows', label: 'PC Windows' },
-  { value: 'linux', label: 'Equipo Linux' },
-  { value: 'laptop', label: 'Laptop Windows' },
-  { value: 'android', label: 'Android' },
-  { value: 'tablet', label: 'Tablet Android' },
+const DEVICES: Array<{ value: Device; label: string; hint: string }> = [
+  { value: 'windows', label: 'PC Windows', hint: 'PowerShell + BAT de diagnóstico' },
+  { value: 'laptop', label: 'Laptop Windows', hint: 'Guía enfocada en batería y energía' },
+  { value: 'linux', label: 'Equipo Linux', hint: 'Bash con confirmaciones' },
+  { value: 'android', label: 'Android', hint: 'Guía y consultas ADB' },
+  { value: 'tablet', label: 'Tablet Android', hint: 'Ajustes y consultas ADB' },
 ];
 const ISSUES: Array<{ value: Issue; label: string }> = [
   { value: 'slow', label: 'Lentitud' },
@@ -184,39 +197,45 @@ function createAndroidGuide(issue: Issue): GeneratedGuide {
   };
 }
 
+function subscribeOnline(notify: () => void) {
+  window.addEventListener('online', notify);
+  window.addEventListener('offline', notify);
+  return () => {
+    window.removeEventListener('online', notify);
+    window.removeEventListener('offline', notify);
+  };
+}
+
+function subscribeNetwork(notify: () => void) {
+  const connection = (navigator as NavigatorWithDeviceInfo).connection;
+  connection?.addEventListener?.('change', notify);
+  return () => connection?.removeEventListener?.('change', notify);
+}
+
+function networkDescription() {
+  const connection = (navigator as NavigatorWithDeviceInfo).connection;
+  const details = [connection?.type, connection?.effectiveType].filter(Boolean);
+  return details.length ? details.join(' · ') : 'Tipo de red no disponible';
+}
+
 export function DeviceDoctor() {
-  const [isMounted, setIsMounted] = useState(false);
-  const [device, setDevice] = useState<Device>('windows');
+  const [device, setDevice] = useState<Device>(() => Capacitor.getPlatform() === 'android' ? 'android' : 'windows');
   const [issue, setIssue] = useState<Issue>('slow');
-  const [copied, setCopied] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<CopyStatus>('idle');
   const [battery, setBattery] = useState<BatteryStatus | null>(null);
-  const [online, setOnline] = useState(false);
-  const [networkType, setNetworkType] = useState('Información de red no disponible');
+  const online = useSyncExternalStore(subscribeOnline, () => navigator.onLine, () => false);
+  const networkType = useSyncExternalStore(subscribeNetwork, networkDescription, () => 'Información de red no disponible');
   const [settingsMessage, setSettingsMessage] = useState('');
-  const [isNative, setIsNative] = useState(false);
+  const [isNative] = useState(() => Capacitor.isNativePlatform());
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const guide = useMemo(
     () => device === 'linux' ? createLinuxGuide(issue) : device === 'android' || device === 'tablet' ? createAndroidGuide(issue) : createWindowsGuide(issue),
     [device, issue],
   );
+  const selectedDeviceHint = DEVICES.find((item) => item.value === device)?.hint ?? '';
 
   useEffect(() => {
-    setIsMounted(true);
-    setIsNative(Capacitor.isNativePlatform());
-
     const navigatorWithInfo = navigator as NavigatorWithDeviceInfo;
-    const updateOnline = () => setOnline(navigator.onLine);
-    const updateNetwork = () => {
-      const connection = navigatorWithInfo.connection;
-      const details = [connection?.type, connection?.effectiveType]
-        .filter((value): value is string => Boolean(value));
-      setNetworkType(details.length ? details.join(' · ') : 'Tipo de red no disponible');
-    };
-    updateOnline();
-    updateNetwork();
-    window.addEventListener('online', updateOnline);
-    window.addEventListener('offline', updateOnline);
-    navigatorWithInfo.connection?.addEventListener('change', updateNetwork);
-
     let batteryManager: BatteryManagerLike | null = null;
     let disposed = false;
     const updateBattery = () => {
@@ -245,9 +264,7 @@ export function DeviceDoctor() {
 
     return () => {
       disposed = true;
-      window.removeEventListener('online', updateOnline);
-      window.removeEventListener('offline', updateOnline);
-      navigatorWithInfo.connection?.removeEventListener('change', updateNetwork);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
       if (batteryManager) {
         batteryManager.removeEventListener('chargingchange', updateBattery);
         batteryManager.removeEventListener('levelchange', updateBattery);
@@ -256,6 +273,19 @@ export function DeviceDoctor() {
       }
     };
   }, []);
+
+  const resetCopyStatus = () => {
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+    setCopyStatus('idle');
+  };
+
+  const openOptimizer = () => {
+    if (typeof window === 'undefined') return;
+    window.dispatchEvent(new CustomEvent('yosseling:navigate-tool', { detail: 'optimizer' }));
+  };
 
   const openSystemSettings = (settingsPage: 'general' | 'app') => {
     if (typeof window === 'undefined') return;
@@ -275,13 +305,21 @@ export function DeviceDoctor() {
   };
 
   const copy = async () => {
-    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) return;
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+      setCopyStatus('error');
+      return;
+    }
     try {
       await navigator.clipboard.writeText(guide.contents);
-      setCopied(true);
-      if (typeof window !== 'undefined') window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      setCopied(false);
+      setCopyStatus('ok');
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        setCopyStatus('idle');
+        copyTimerRef.current = null;
+      }, 1800);
+    } catch (copyError) {
+      console.warn('[DeviceDoctor] Could not copy guide:', copyError);
+      setCopyStatus('error');
     }
   };
 
@@ -292,7 +330,10 @@ export function DeviceDoctor() {
     const anchor = document.createElement('a');
     anchor.href = url;
     anchor.download = filename;
+    anchor.style.display = 'none';
+    document.body.appendChild(anchor);
     anchor.click();
+    anchor.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
@@ -301,109 +342,192 @@ export function DeviceDoctor() {
     downloadFile(guide.launcherContents, guide.launcherFilename);
   };
 
-  if (!isMounted) {
-    return <div className="p-6 text-zinc-400">Cargando herramienta...</div>;
-  }
-
   return (
     <section className="space-y-5">
-      <div>
-        <h2 className="flex items-center gap-2 text-base font-semibold text-white"><Wrench size={18} className="text-amber-300" /> Doctor de dispositivos</h2>
-        <p className="mt-1 text-xs text-white/55">Descarga una guía o un diagnóstico interactivo para ejecutar y revisar en tu equipo. Yosseling nunca ejecuta archivos en tu dispositivo.</p>
+      <div className="tools-hero">
+        <div className="flex flex-wrap items-start gap-4">
+          <span className="tools-hero-icon" aria-hidden="true">
+            <Wrench size={22} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="tools-eyebrow">Herramientas · Diagnóstico</p>
+            <h2 className="mt-1 text-lg font-semibold tracking-tight text-white">Doctor de dispositivos</h2>
+            <p className="mt-1 max-w-2xl text-xs leading-relaxed text-white/55">
+              Descarga una guía o un diagnóstico interactivo para ejecutar y revisar en tu equipo. Yosseling nunca ejecuta archivos en tu dispositivo.
+            </p>
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              <span className="tools-chip" data-tone="green"><Battery size={12} /> Batería y red en vivo</span>
+              <span className="tools-chip" data-tone="amber"><ShieldCheck size={12} /> Comandos con confirmación</span>
+              <span className="tools-chip" data-tone="purple"><HardDrive size={12} /> Windows · Linux · Android</span>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={openOptimizer}
+            className="pressable inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-purple-300/25 bg-purple-400/10 px-3 py-2 text-xs font-medium text-purple-100 transition-colors hover:bg-purple-400/20"
+          >
+            <Sparkles size={14} /> Abrir Optimizador
+          </button>
+        </div>
       </div>
 
-      <div className="grid gap-3 rounded-xl border border-white/10 bg-white/[0.03] p-4 sm:grid-cols-2">
-        <label className="space-y-1.5 text-xs text-white/65">
-          Dispositivo
-          <select value={device} onChange={(event) => setDevice(event.target.value as Device)} className="w-full rounded-lg border border-white/10 bg-[#171923] px-3 py-2 text-sm text-white">
+      <div className="tools-card grid gap-3 p-4 sm:grid-cols-2" data-accent="amber">
+        <label className="space-y-1.5 text-xs font-medium text-white/65">
+          <span>Dispositivo</span>
+          <select
+            value={device}
+            onChange={(event) => {
+              setDevice(event.target.value as Device);
+              resetCopyStatus();
+            }}
+            className="tools-input px-3 py-2 text-sm"
+          >
             {DEVICES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
           </select>
+          <span className="block text-[11px] font-normal text-white/35">{selectedDeviceHint}</span>
         </label>
-        <label className="space-y-1.5 text-xs text-white/65">
-          Tipo de falla
-          <select value={issue} onChange={(event) => setIssue(event.target.value as Issue)} className="w-full rounded-lg border border-white/10 bg-[#171923] px-3 py-2 text-sm text-white">
+        <label className="space-y-1.5 text-xs font-medium text-white/65">
+          <span>Tipo de falla</span>
+          <select
+            value={issue}
+            onChange={(event) => {
+              setIssue(event.target.value as Issue);
+              resetCopyStatus();
+            }}
+            className="tools-input px-3 py-2 text-sm"
+          >
             {ISSUES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
           </select>
+          <span className="block text-[11px] font-normal text-white/35">Se ajustan los pasos, comandos y avisos de seguridad.</span>
         </label>
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2">
-        <div className="rounded-xl border border-green-300/15 bg-green-300/[0.04] p-4">
-          <div className="flex items-center gap-2 text-sm font-medium text-white">
-            <Battery size={16} className="text-green-200" /> Batería
+        <div className="tools-card p-4" data-accent="green">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-medium text-white">
+              <Battery size={16} className="text-green-200" /> Batería
+            </div>
+            <span className="tools-chip" data-tone="green">
+              {battery ? `${battery.level}%` : 'Sin lectura'}
+            </span>
           </div>
           {battery ? (
             <div className="mt-2 text-xs text-white/65">
-              <p>{battery.level}% · {battery.charging ? 'Cargando' : 'Con batería'}</p>
+              <p>{battery.charging ? 'Cargando' : 'Con batería'}</p>
               <p className="mt-1 text-white/45">Tiempo {battery.charging ? 'hasta carga' : 'restante'}: {battery.remainingTime}</p>
-              <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/10">
-                <div className="h-full rounded-full bg-green-300 transition-[width]" style={{ width: `${battery.level}%` }} />
+              <div
+                className="tools-progress mt-3"
+                role="progressbar"
+                aria-label="Nivel de batería"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={battery.level}
+              >
+                <span style={{ width: `${Math.max(0, Math.min(100, battery.level))}%` }} />
               </div>
             </div>
           ) : (
-            <p className="mt-2 text-xs text-white/50">La lectura exacta de batería no está disponible en este navegador o dispositivo.</p>
+            <p className="mt-2 text-xs leading-relaxed text-white/50">La lectura exacta de batería no está disponible en este navegador o dispositivo.</p>
           )}
         </div>
-        <div className="rounded-xl border border-cyan-300/15 bg-cyan-300/[0.04] p-4">
-          <div className="flex items-center gap-2 text-sm font-medium text-white">
-            <Network size={16} className="text-cyan-200" /> Conexión
+        <div className="tools-card p-4" data-accent="cyan">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-medium text-white">
+              <Network size={16} className="text-cyan-200" /> Conexión
+            </div>
+            <span className="tools-chip" data-tone={online ? 'green' : 'red'}>
+              {online ? 'En línea' : 'Sin conexión'}
+            </span>
           </div>
           <p className={`mt-2 text-xs ${online ? 'text-green-200' : 'text-red-200'}`}>{online ? 'Internet disponible' : 'Sin conexión'}</p>
           <p className="mt-1 text-xs text-white/45">{networkType}</p>
         </div>
       </div>
 
-      <div className="rounded-xl border border-purple-300/15 bg-purple-300/[0.04] p-4">
+      <div className="tools-card p-4" data-accent="purple">
         <h3 className="flex items-center gap-2 text-sm font-medium text-white"><Settings size={15} className="text-purple-200" /> Ajustes del dispositivo</h3>
-        <p className="mt-1 text-xs text-white/50">Los permisos de cámara y micrófono se solicitan al activar esas funciones.</p>
+        <p className="mt-1 text-xs leading-relaxed text-white/50">Los permisos de cámara y micrófono se solicitan al activar esas funciones.</p>
         <div className="mt-3 flex flex-wrap gap-2">
-          <button type="button" onClick={() => openSystemSettings('general')} className="rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2 text-xs text-white/75 transition-colors hover:bg-white/10">
+          <button type="button" onClick={() => openSystemSettings('general')} className="pressable rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2 text-xs text-white/75 transition-colors hover:bg-white/10">
             Ajustes del sistema
           </button>
           {isNative && (
-            <button type="button" onClick={() => openSystemSettings('app')} className="rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2 text-xs text-white/75 transition-colors hover:bg-white/10">
+            <button type="button" onClick={() => openSystemSettings('app')} className="pressable rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2 text-xs text-white/75 transition-colors hover:bg-white/10">
               Permisos de Yosseling
             </button>
           )}
         </div>
-        {settingsMessage && <p role="status" className="mt-2 text-xs text-amber-100/70">{settingsMessage}</p>}
+        {settingsMessage && (
+          <p role="status" className="mt-2 flex items-start gap-1.5 text-xs leading-relaxed text-amber-100/80">
+            <AlertCircle size={13} className="mt-px shrink-0" /> {settingsMessage}
+          </p>
+        )}
       </div>
 
-      <div className="rounded-xl border border-amber-300/15 bg-amber-300/[0.04] p-4">
-        <h3 className="flex items-center gap-2 text-sm font-medium text-white"><HardDrive size={15} className="text-amber-200" /> Pasos de diagnóstico</h3>
-        <ol className="mt-3 list-inside list-decimal space-y-1.5 text-xs text-white/70">
-          {guide.steps.map((step) => <li key={step}>{step}</li>)}
+      <div className="tools-card p-4" data-accent="amber">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="flex items-center gap-2 text-sm font-medium text-white"><HardDrive size={15} className="text-amber-200" /> Pasos de diagnóstico</h3>
+          <span className="tools-chip" data-tone="amber">{guide.steps.length} pasos</span>
+        </div>
+        <ol className="mt-3 space-y-1.5 text-xs text-white/70">
+          {guide.steps.map((step, index) => (
+            <li key={step} className="flex items-start gap-2 leading-relaxed">
+              <span className="mt-px inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-amber-300/20 bg-amber-400/10 text-[10px] font-semibold text-amber-100">
+                {index + 1}
+              </span>
+              <span>{step}</span>
+            </li>
+          ))}
         </ol>
-        <p className="mt-3 flex items-center gap-1.5 text-[11px] text-amber-100/75">
-          <ShieldCheck size={13} />
-          {guide.launcherContents
-            ? 'El archivo BAT solicita confirmación y ejecuta comprobaciones; no borra archivos ni instala software. Revisa su contenido antes de abrirlo.'
-            : 'Revisa los comandos antes de ejecutarlos; algunas acciones requieren confirmación y permisos del sistema.'}
+        <p className="mt-3 flex items-start gap-1.5 border-t border-white/[0.06] pt-3 text-[11px] leading-relaxed text-amber-100/75">
+          <ShieldCheck size={13} className="mt-px shrink-0" />
+          <span>
+            {guide.launcherContents
+              ? 'El archivo BAT solicita confirmación y ejecuta comprobaciones; no borra archivos ni instala software. Revisa su contenido antes de abrirlo.'
+              : 'Revisa los comandos antes de ejecutarlos; algunas acciones requieren confirmación y permisos del sistema.'}
+          </span>
         </p>
       </div>
 
-      <div className="overflow-hidden rounded-xl border border-white/10 bg-[#090a10]">
-        <div className="flex items-center justify-between gap-3 border-b border-white/[0.06] px-3 py-2">
+      <div className="tools-code">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] px-3 py-2">
           <span className="font-mono text-xs text-white/65">{guide.filename}</span>
-          <div className="flex gap-2">
-            <button type="button" onClick={() => void copy()} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-white/65 hover:bg-white/10 hover:text-white">
-              {copied ? <Check size={13} /> : <Clipboard size={13} />}{copied ? 'Copiado' : 'Copiar'}
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void copy()}
+              className="pressable inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-white/65 transition-colors hover:bg-white/10 hover:text-white"
+            >
+              {copyStatus === 'ok' ? <Check size={13} className="text-green-200" /> : <Clipboard size={13} />}
+              {copyStatus === 'ok' ? 'Copiado' : 'Copiar'}
             </button>
-            <button type="button" onClick={() => downloadFile(guide.contents, guide.filename)} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-white/65 hover:bg-white/10 hover:text-white">
+            <button
+              type="button"
+              onClick={() => downloadFile(guide.contents, guide.filename)}
+              className="pressable inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-white/65 transition-colors hover:bg-white/10 hover:text-white"
+            >
               <Download size={13} /> Descargar
             </button>
           </div>
         </div>
+        {copyStatus === 'error' && (
+          <p role="alert" className="flex items-start gap-1.5 border-b border-red-300/10 bg-red-400/[0.06] px-3 py-2 text-[11px] leading-relaxed text-red-100">
+            <AlertCircle size={13} className="mt-px shrink-0" />
+            No se pudo copiar automáticamente. Selecciona el texto del bloque y cópialo con Ctrl+C, o usa «Descargar».
+          </p>
+        )}
         <pre className="max-h-80 overflow-auto p-4 text-xs leading-relaxed text-green-100/80"><code>{guide.contents}</code></pre>
       </div>
+
       {guide.launcherContents && guide.launcherFilename && (
-        <div className="overflow-hidden rounded-xl border border-white/10 bg-[#090a10]">
+        <div className="tools-code">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] px-3 py-2">
             <span className="font-mono text-xs text-white/65">{guide.launcherFilename} · diagnóstico interactivo</span>
             <button
               type="button"
               onClick={downloadLauncher}
-              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-amber-100/80 hover:bg-white/10 hover:text-white"
+              className="pressable inline-flex items-center gap-1 rounded-md border border-amber-300/20 bg-amber-400/10 px-2 py-1 text-xs text-amber-100/85 transition-colors hover:bg-amber-400/20"
             >
               <Download size={13} /> Descargar para Windows
             </button>

@@ -9,7 +9,10 @@ export default function ServiceWorkerRegistration() {
     const cleanupDevelopmentWorkers = async () => {
       try {
         const registrations = await navigator.serviceWorker.getRegistrations();
-        await Promise.all(registrations.map((registration) => registration.unregister()));
+        await Promise.all(registrations.filter(registration => {
+          const script = registration.active ?? registration.waiting ?? registration.installing;
+          return script?.scriptURL === new URL('/sw.js', location.origin).href;
+        }).map(registration => registration.unregister()));
 
         if ("caches" in window) {
           const cacheNames = await caches.keys();

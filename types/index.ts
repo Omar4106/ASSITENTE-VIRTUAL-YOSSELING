@@ -141,6 +141,10 @@ export interface AppSettings {
   memoryEnabled: boolean;
   memoryAutoSave: boolean;
   personality: PersonalityStyle;
+  /** Instrucciones libres del usuario que se añaden al prompt del sistema. */
+  systemPrompt: string;
+  /** Ilustraciones automáticas en respuestas explicativas. */
+  illustrationsEnabled: boolean;
   adaptiveProfile: AdaptiveProfile;
   pendingOfflineInstall: boolean;
   runtimeMode: 'cloud' | 'local';
@@ -176,8 +180,41 @@ export interface WorkspaceFile {
   language: WorkspaceLanguage;
   type: 'component' | 'page' | 'style' | 'config' | 'route' | 'other';
   isModified: boolean;
+  /** Tipo de artefacto cuando el archivo fue generado por Yosseling (PDF/DOCX/PPTX/XLSX/web). */
+  artifactKind?: 'pdf' | 'docx' | 'pptx' | 'xlsx' | 'web' | 'markdown';
+  /** Proyecto al que pertenece el archivo (sección/slug), si aplica. */
+  projectKey?: string;
   createdAt: number;
   updatedAt: number;
+}
+
+export type AgentRole =
+  | 'auto'
+  | 'investigador'
+  | 'redactor'
+  | 'web'
+  | 'presentaciones'
+  | 'descargas'
+  | 'multimedia'
+  | 'programador';
+
+export interface AgentStep {
+  id: string;
+  title: string;
+  tool:
+    | 'search'
+    | 'browse'
+    | 'download'
+    | 'image'
+    | 'workspace'
+    | 'artifact'
+    | 'final'
+    | 'think';
+  status: 'running' | 'done' | 'error';
+  detail?: string;
+  observation?: string;
+  agent?: AgentRole;
+  timestamp: number;
 }
 
 /** Resultado de búsqueda web del motor de búsqueda */
@@ -187,6 +224,18 @@ export interface SearchResult {
   snippet: string;
   timestamp: number;
   source?: string;
+}
+
+/** Página web leída por el navegador integrado */
+export interface WebPageContent {
+  url: string;
+  title: string;
+  description: string;
+  siteName?: string;
+  text: string;
+  links: Array<{ title: string; url: string }>;
+  truncated: boolean;
+  timestamp: number;
 }
 
 /** Formatos de exportación */

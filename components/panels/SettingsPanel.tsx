@@ -1,32 +1,94 @@
 'use client';
 
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useId, useState, useRef } from 'react';
 import { motion } from 'framer-motion';
 import {
   Settings, Palette, Volume2, Languages, Type, Download,
   Upload, Trash2, User, Zap, Brain, Check, Heart, Info, WifiOff, Camera, LogIn, LogOut,
+  MessageSquare, Sparkles, RotateCcw, Plug,
 } from 'lucide-react';
 import { useAppStore } from '@/lib/store';
 import { YOSSELING_IDENTITY } from '@/lib/personality';
-import type { PersonalityStyle } from '@/types';
 import { cn } from '@/lib/utils';
 import { OfflineManager } from './OfflineManager';
+import { ConnectorsPanel } from './ConnectorsPanel';
 import { createClient } from '@/lib/supabase/client';
-import type { AuthChangeEvent, Session } from '@supabase/supabase-js';
+import { listAvailableVoices } from '@/hooks/useVoice';
 
 export function SettingsPanel() {
   const { settings, updateSettings, clearAllChats, clearMemory, chats, selectedModel, importChats: storeImportChats } = useAppStore();
   const [saved, setSaved] = useState(false);
-  const [isSignedIn, setIsSignedIn] = useState(false);
+  const isSignedIn = useAppStore(state => Boolean(state.authUser));
   const [isSigningOut, setIsSigningOut] = useState(false);
+  const [browserVoices, setBrowserVoices] = useState<string[]>([]);
+  const voiceSelectId = useId();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [systemPromptDraft, setSystemPromptDraft] = useState(settings.systemPrompt ?? '');
+  const promptRef = useRef<HTMLTextAreaElement | null>(null);
+  const promptDraftRef = useRef(systemPromptDraft);
+  const promptTouchedRef = useRef(false);
+  const promptTimerRef = useRef<number | null>(null);
+  const promptSavedRef = useRef((settings.systemPrompt ?? '').trim());
+
+  // Si el prompt guardado cambia fuera del campo (hidratación, otro panel), sincroniza el borrador.
+  useEffect(() => {
+    const stored = (settings.systemPrompt ?? '').trim();
+    if (stored === promptSavedRef.current) return;
+    promptSavedRef.current = stored;
+    if (typeof document === 'undefined' || document.activeElement !== promptRef.current) {
+      promptDraftRef.current = stored;
+      setSystemPromptDraft(stored);
+    }
+  }, [settings.systemPrompt]);
+
+  // Autoguardado del prompt del sistema mientras se escribe.
+  useEffect(() => {
+    if (!promptTouchedRef.current) return;
+    if (promptTimerRef.current !== null) window.clearTimeout(promptTimerRef.current);
+    promptTimerRef.current = window.setTimeout(() => {
+      promptTimerRef.current = null;
+      const next = promptDraftRef.current.trim();
+      if (next === (useAppStore.getState().settings.systemPrompt ?? '')) return;
+      promptSavedRef.current = next;
+      promptTouchedRef.current = false;
+      updateSettings({ systemPrompt: next });
+      setSaved(true);
+      window.setTimeout(() => setSaved(false), 1500);
+    }, 600);
+    return () => {
+      if (promptTimerRef.current !== null) {
+        window.clearTimeout(promptTimerRef.current);
+        promptTimerRef.current = null;
+      }
+    };
+  }, [systemPromptDraft, updateSettings]);
+
+  // Al cerrar el panel con cambios pendientes, guarda lo escrito para no perderlo.
+  useEffect(() => () => {
+    if (!promptTouchedRef.current) return;
+    const next = promptDraftRef.current.trim();
+    promptTouchedRef.current = false;
+    if (next !== (useAppStore.getState().settings.systemPrompt ?? '')) {
+      useAppStore.getState().updateSettings({ systemPrompt: next });
+    }
+  }, []);
+
+  // Voces del navegador para el respaldo de voz (se cargan de forma asíncrona).
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.speechSynthesis) return;
+    const language = settings.voice.language ?? 'es';
+    const refresh = () => setBrowserVoices(listAvailableVoices(language));
+    refresh();
+    window.speechSynthesis.addEventListener('voiceschanged', refresh);
+    return () => window.speechSynthesis.removeEventListener('voiceschanged', refresh);
+  }, [settings.voice.language]);
 
   useEffect(() => {
     let active = true;
-    void createClient().auth.getUser().then(async ({ data }: { data: { user: { id: string; email?: string | null } | null } }) => {
+    if (!isSignedIn) return;
+    void createClient().auth.getUser().then(async ({ data }: { data: { user: { id: string; is_anonymous?: boolean; email?: string | null } | null } }) => {
       if (!active) return;
-      setIsSignedIn(Boolean(data.user));
-      if (!data.user) return;
+      if (!data.user || data.user.is_anonymous) return;
       const { data: profile } = await createClient()
         .from('profiles')
         .select('name, nickname, avatar_url, animated_background')
@@ -41,26 +103,15 @@ export function SettingsPanel() {
       });
     }).catch((error: unknown) => console.error('[Yosseling] Profile load failed:', error));
     return () => { active = false; };
-    // Mount-only profile hydration: changes are persisted through the separate settings effect below.
+    // Hydrate profiles only for permanent accounts.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [isSignedIn]);
 
   useEffect(() => {
-    const supabase = createClient();
-    let active = true;
-    const { data: subscription } = supabase.auth.onAuthStateChange((_event: AuthChangeEvent, session: Session | null) => {
-      if (active) setIsSignedIn(Boolean(session?.user));
-    });
-    return () => {
-      active = false;
-      subscription.subscription.unsubscribe();
-    };
-  }, []);
-
-  useEffect(() => {
+    if (!isSignedIn) return;
     const timeout = window.setTimeout(() => {
-      void createClient().auth.getUser().then(({ data }: { data: { user: { id: string; email?: string | null } | null } }) => {
-        if (!data.user) return;
+      void createClient().auth.getUser().then(({ data }: { data: { user: { id: string; is_anonymous?: boolean; email?: string | null } | null } }) => {
+        if (!data.user || data.user.is_anonymous) return;
         return createClient().from('profiles').upsert({
           id: data.user.id,
           email: data.user.email,
@@ -72,12 +123,23 @@ export function SettingsPanel() {
       }).catch((error: unknown) => console.error('[Yosseling] Profile save failed:', error));
     }, 500);
     return () => window.clearTimeout(timeout);
-  }, [settings.userName, settings.userNickname, settings.userAvatar, settings.animatedBackground]);
+  }, [isSignedIn, settings.userName, settings.userNickname, settings.userAvatar, settings.animatedBackground]);
 
   const save = (partial: Parameters<typeof updateSettings>[0]) => {
     updateSettings(partial);
     setSaved(true);
     setTimeout(() => setSaved(false), 1500);
+  };
+
+  const persistPrompt = () => {
+    if (promptTimerRef.current !== null) {
+      window.clearTimeout(promptTimerRef.current);
+      promptTimerRef.current = null;
+    }
+    const next = promptDraftRef.current.trim();
+    promptTouchedRef.current = false;
+    promptSavedRef.current = next;
+    save({ systemPrompt: next });
   };
 
   const handleSignOut = async () => {
@@ -106,6 +168,25 @@ export function SettingsPanel() {
       return;
     }
     try {
+      if (!isSignedIn) {
+        const image = new Image();
+        const url = URL.createObjectURL(file);
+        try {
+          image.src = url;
+          await image.decode();
+          const canvas = document.createElement('canvas');
+          const scale = Math.min(1, 320 / Math.max(image.width, image.height));
+          canvas.width = Math.max(1, Math.round(image.width * scale));
+          canvas.height = Math.max(1, Math.round(image.height * scale));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) throw new Error('No se pudo leer la imagen.');
+          ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+          save({ userAvatar: canvas.toDataURL('image/webp', 0.85) });
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+        return;
+      }
       const supabase = createClient();
       const { data: { user }, error: userError } = await supabase.auth.getUser();
       if (userError || !user) throw userError ?? new Error('Sesión no disponible');
@@ -197,7 +278,7 @@ export function SettingsPanel() {
               )}
               <button
                 onClick={() => fileInputRef.current?.click()}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-white/[0.08] text-xs text-[#B3B3B3] hover:border-purple-500/30 hover:text-white transition-all"
+                className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-white/[0.08] text-xs text-[#B3B3B3] hover:border-purple-500/30 hover:text-white transition-colors"
               >
                 <Camera size={13} /> Cambiar avatar
               </button>
@@ -256,7 +337,7 @@ export function SettingsPanel() {
               className="flex w-full items-center justify-center gap-2 rounded-lg border border-purple-400/30 bg-purple-500/[0.08] py-2.5 text-xs font-medium text-purple-200 transition-colors hover:border-purple-400/50 hover:bg-purple-500/15"
             >
               <LogIn size={14} />
-              Iniciar sesión o registrarse
+              Cuenta opcional
             </button>
           )}
         </Section>
@@ -270,7 +351,7 @@ export function SettingsPanel() {
                   key={t}
                   onClick={() => save({ theme: t })}
                   className={cn(
-                    'flex-1 py-2 rounded-lg text-xs font-medium border transition-all',
+                    'flex-1 py-2 rounded-lg text-xs font-medium border transition-colors',
                     settings.theme === t
                       ? 'border-purple-500 bg-purple-500/10 text-purple-300'
                       : 'border-white/[0.06] text-[#B3B3B3] hover:border-white/20'
@@ -288,7 +369,7 @@ export function SettingsPanel() {
                     key={s}
                     onClick={() => save({ fontSize: s })}
                     className={cn(
-                      'flex-1 py-1.5 rounded-lg text-xs border transition-all',
+                      'flex-1 py-1.5 rounded-lg text-xs border transition-colors',
                       settings.fontSize === s
                         ? 'border-purple-500 bg-purple-500/10 text-purple-300'
                         : 'border-white/[0.06] text-[#B3B3B3] hover:border-white/20'
@@ -333,6 +414,28 @@ export function SettingsPanel() {
               min={0} max={1} step={0.1}
               onChange={v => save({ voice: { ...settings.voice, volume: v } })}
             />
+            <div>
+              <label htmlFor={voiceSelectId} className="mb-1 block text-xs text-[#B3B3B3]">
+                Voz de respaldo (navegador)
+              </label>
+              <select
+                id={voiceSelectId}
+                value={settings.voice.voiceName}
+                onChange={e => save({ voice: { ...settings.voice, voiceName: e.target.value } })}
+                className="w-full rounded-lg border border-white/[0.08] bg-black/30 px-3 py-2 text-xs text-white outline-none transition-colors focus:border-purple-500/50"
+              >
+                <option value="">Yosseling · mujer (automática, recomendada)</option>
+                {browserVoices.map(name => (
+                  <option key={name} value={name}>{name}</option>
+                ))}
+                {settings.voice.voiceName && !browserVoices.includes(settings.voice.voiceName) && (
+                  <option value={settings.voice.voiceName}>{settings.voice.voiceName}</option>
+                )}
+              </select>
+              <p className="mt-1.5 text-[10px] leading-relaxed text-[#B3B3B3]/70">
+                Yosseling usa una voz femenina neuronal en español. Esta selección solo se aplica si el servicio de voz no está disponible y el navegador toma el relevo.
+              </p>
+            </div>
           </div>
         </Section>
 
@@ -342,9 +445,12 @@ export function SettingsPanel() {
             {(['es', 'en'] as const).map(l => (
               <button
                 key={l}
-                onClick={() => save({ language: l })}
+                onClick={() => save({
+                  language: l,
+                  voice: { ...settings.voice, language: l, voiceName: '' },
+                })}
                 className={cn(
-                  'flex-1 py-2 rounded-lg text-xs font-medium border transition-all',
+                  'flex-1 py-2 rounded-lg text-xs font-medium border transition-colors',
                   settings.language === l
                     ? 'border-purple-500 bg-purple-500/10 text-purple-300'
                     : 'border-white/[0.06] text-[#B3B3B3] hover:border-white/20'
@@ -356,31 +462,74 @@ export function SettingsPanel() {
           </div>
         </Section>
 
-        {/* Personality */}
-        <Section icon={<Heart size={15} />} title="Personalidad de Yosseling">
-          <div className="grid grid-cols-2 gap-2">
-            {([
-              { id: 'profesional', label: 'Profesional' },
-              { id: 'amigable',    label: 'Amigable' },
-              { id: 'creativa',    label: 'Creativa' },
-              { id: 'tecnica',     label: 'Técnica' },
-              { id: 'divertida',   label: 'Divertida' },
-              { id: 'formal',      label: 'Formal' },
-            ] as { id: PersonalityStyle; label: string }[]).map(p => (
-              <button
-                key={p.id}
-                onClick={() => save({ personality: p.id })}
-                className={cn(
-                  'py-2 rounded-lg text-xs font-medium border transition-all',
-                  settings.personality === p.id
-                    ? 'border-purple-500 bg-purple-500/10 text-purple-300'
-                    : 'border-white/[0.06] text-[#B3B3B3] hover:border-white/20'
+        {/* Prompt del sistema */}
+        <Section icon={<MessageSquare size={15} />} title="Prompt del sistema">
+          <div className="space-y-2">
+            <p className="text-[11px] leading-relaxed text-[#B3B3B3]">
+              Define por completo cómo responde Yosseling: identidad, rol, tono, formato, conocimiento, límites y ejemplos. Cuando escribes aquí, estas instrucciones sustituyen su comportamiento por defecto y tienen prioridad sobre cualquier otra regla.
+            </p>
+            <textarea
+              ref={promptRef}
+              value={systemPromptDraft}
+              onChange={(e) => {
+                promptTouchedRef.current = true;
+                promptDraftRef.current = e.target.value;
+                setSystemPromptDraft(e.target.value);
+              }}
+              onBlur={persistPrompt}
+              rows={6}
+              maxLength={4000}
+              placeholder={"Ej.:\nEres el asistente de [tu negocio]. Responde en español, con tono cercano y máximo 3 párrafos.\nHorario: lunes a viernes de 8:00 a 17:00. Envíos: 24 a 48 horas.\nNo inventes precios ni promociones. Si no sabes algo, ofrece contactar a un asesor humano."}
+              className="w-full resize-y rounded-lg border border-white/[0.06] bg-[#171923] px-3 py-2 text-xs leading-relaxed text-white outline-none transition-colors placeholder-[#B3B3B3]/35 focus:border-purple-500/50"
+            />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[10px] text-[#B3B3B3]/60">{systemPromptDraft.length}/4000 · se guarda automáticamente</span>
+              <div className="flex items-center gap-2">
+                {systemPromptDraft && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (promptTimerRef.current !== null) {
+                        window.clearTimeout(promptTimerRef.current);
+                        promptTimerRef.current = null;
+                      }
+                      promptTouchedRef.current = false;
+                      promptDraftRef.current = '';
+                      promptSavedRef.current = '';
+                      setSystemPromptDraft('');
+                      save({ systemPrompt: '' });
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/[0.06] px-2 py-1 text-[11px] text-[#B3B3B3] transition-colors hover:border-white/20 hover:text-white"
+                  >
+                    <RotateCcw size={11} /> Restablecer
+                  </button>
                 )}
-              >
-                {p.label}
-              </button>
-            ))}
+                <button
+                  type="button"
+                  onClick={persistPrompt}
+                  className="inline-flex items-center gap-1 rounded-lg bg-purple-500/85 px-2.5 py-1 text-[11px] font-medium text-white transition-colors hover:bg-purple-500"
+                >
+                  <Check size={12} /> Guardar prompt
+                </button>
+              </div>
+            </div>
           </div>
+        </Section>
+
+        {/* Respuestas */}
+        <Section icon={<Sparkles size={15} />} title="Respuestas">
+          <label className="flex cursor-pointer items-center justify-between gap-3 py-1">
+            <span>
+              <span className="block text-xs text-[#B3B3B3]">Ilustraciones automáticas</span>
+              <span className="block text-[10px] text-[#B3B3B3]/60">Añade una imagen explicativa en respuestas educativas.</span>
+            </span>
+            <input
+              type="checkbox"
+              checked={settings.illustrationsEnabled}
+              onChange={e => save({ illustrationsEnabled: e.target.checked })}
+              className="accent-purple-500 w-4 h-4"
+            />
+          </label>
         </Section>
 
         {/* Adaptive profile info */}
@@ -404,7 +553,7 @@ export function SettingsPanel() {
             <button
               onClick={() => save({ runtimeMode: 'cloud' })}
               className={cn(
-                'flex-1 py-2 rounded-lg text-xs font-medium border transition-all',
+                'flex-1 py-2 rounded-lg text-xs font-medium border transition-colors',
                 settings.runtimeMode !== 'local'
                   ? 'border-green-500 bg-green-500/10 text-green-300'
                   : 'border-white/[0.06] text-[#B3B3B3] hover:border-white/20'
@@ -415,7 +564,7 @@ export function SettingsPanel() {
             <button
               onClick={() => save({ runtimeMode: 'local' })}
               className={cn(
-                'flex-1 py-2 rounded-lg text-xs font-medium border transition-all',
+                'flex-1 py-2 rounded-lg text-xs font-medium border transition-colors',
                 settings.runtimeMode === 'local'
                   ? 'border-amber-500 bg-amber-500/10 text-amber-300'
                   : 'border-white/[0.06] text-[#B3B3B3] hover:border-white/20'
@@ -426,14 +575,19 @@ export function SettingsPanel() {
           </div>
           <p className="text-[10px] text-[#B3B3B3]/70 mt-2">
             {settings.runtimeMode === 'local'
-              ? 'Las peticiones se envían directamente a tu motor local sin pasar por la nube.'
-              : 'Las peticiones se procesan en la nube con el modelo seleccionado.'}
+              ? 'Modo Local: usa el motor local integrado sin conexión (y Ollama si lo tienes configurado).'
+              : 'Modo Nube: responde con el modelo en la nube; si te quedas sin internet, Yosseling cambia solo al motor local integrado.'}
           </p>
         </Section>
 
         {/* Offline mode */}
         <Section icon={<WifiOff size={15} />} title="Modo Offline">
           <OfflineManager />
+        </Section>
+
+        {/* Connectors */}
+        <Section icon={<Plug size={15} />} title="Conectores">
+          <ConnectorsPanel />
         </Section>
 
         {/* Memory settings */}
@@ -459,7 +613,7 @@ export function SettingsPanel() {
                 <button
                   key={f}
                   onClick={() => exportChats(f)}
-                  className="flex-1 py-1.5 rounded-lg text-xs font-medium border border-white/[0.06] text-[#B3B3B3] hover:border-purple-500/30 hover:text-white uppercase transition-all"
+                  className="flex-1 py-1.5 rounded-lg text-xs font-medium border border-white/[0.06] text-[#B3B3B3] hover:border-purple-500/30 hover:text-white uppercase transition-colors"
                 >
                   {f}
                 </button>
@@ -467,7 +621,7 @@ export function SettingsPanel() {
             </div>
             <button
               onClick={importChats}
-              className="w-full flex items-center justify-center gap-2 py-2 rounded-lg border border-white/[0.06] text-xs text-[#B3B3B3] hover:border-white/20 hover:text-white transition-all"
+              className="w-full flex items-center justify-center gap-2 py-2 rounded-lg border border-white/[0.06] text-xs text-[#B3B3B3] hover:border-white/20 hover:text-white transition-colors"
             >
               <Upload size={13} /> Importar chats
             </button>
@@ -491,7 +645,7 @@ export function SettingsPanel() {
             <InfoRow label="Fecha" value={YOSSELING_IDENTITY.createdAt} />
             <div className="pt-2 border-t border-white/[0.06]">
               <InfoRow label="Modo activo" value="Yosseling" />
-              <InfoRow label="Personalidad" value={settings.personality} />
+              <InfoRow label="Prompt del sistema" value={settings.systemPrompt?.trim() ? 'Personalizado' : 'Predeterminado'} />
             </div>
             <p className="text-[10px] text-[#B3B3B3]/60 pt-1 italic">{YOSSELING_IDENTITY.nameOrigin}</p>
           </div>
@@ -502,13 +656,13 @@ export function SettingsPanel() {
           <div className="space-y-2">
             <button
               onClick={() => confirm('¿Eliminar todos los chats?') && clearAllChats()}
-              className="w-full py-2 rounded-lg text-xs text-red-400 border border-red-500/20 hover:bg-red-500/10 transition-all"
+              className="w-full py-2 rounded-lg text-xs text-red-400 border border-red-500/20 hover:bg-red-500/10 transition-colors"
             >
               Borrar todos los chats
             </button>
             <button
               onClick={() => confirm('¿Vaciar toda la memoria?') && clearMemory()}
-              className="w-full py-2 rounded-lg text-xs text-red-400 border border-red-500/20 hover:bg-red-500/10 transition-all"
+              className="w-full py-2 rounded-lg text-xs text-red-400 border border-red-500/20 hover:bg-red-500/10 transition-colors"
             >
               Vaciar memoria
             </button>

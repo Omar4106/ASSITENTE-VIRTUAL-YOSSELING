@@ -30,8 +30,106 @@ const ROLE_REQUIREMENTS: Array<{ title: string; keywords: string[] }> = [
   { title: 'Coordinador/a de proyectos', keywords: ['Gestión de proyectos', 'Comunicación', 'Excel', 'Documentación', 'Inglés'] },
 ];
 
+const COMPUTRABAJO_DOMAINS: Record<string, string> = {
+  'panama': 'com.pa',
+  'colombia': 'com.co',
+  'mexico': 'com.mx',
+  'argentina': 'com.ar',
+  'chile': 'cl',
+  'costa rica': 'co.cr',
+  'peru': 'com.pe',
+  'ecuador': 'com.ec',
+  'guatemala': 'com.gt',
+  'el salvador': 'com.sv',
+  'honduras': 'com.hn',
+  'nicaragua': 'com.ni',
+  'republica dominicana': 'com.do',
+  'uruguay': 'com.uy',
+  'paraguay': 'com.py',
+  'bolivia': 'com.bo',
+  'venezuela': 'co.ve',
+};
+
+const EDUCATION_RULES: Array<{ pattern: RegExp; label: string }> = [
+  { pattern: /\b(?:doctorado|phd|doctor|doctora)\b/, label: 'Doctorado' },
+  { pattern: /\b(?:maestria|master|magister)\b/, label: 'Maestría' },
+  { pattern: /\b(?:ingenieria|ingeniero|ingeniera)\b/, label: 'Ingeniería' },
+  { pattern: /\b(?:licenciatura|licenciado|licenciada)\b/, label: 'Licenciatura' },
+  { pattern: /\b(?:grado|graduado|graduada)\b/, label: 'Grado' },
+  { pattern: /\b(?:tecnicatura|tecnico superior|tecnica superior)\b/, label: 'Tecnicatura' },
+  { pattern: /\b(?:posgrado|postgrado|diplomado|diplomada|especializacion)\b/, label: 'Posgrado o especialización' },
+  { pattern: /\b(?:bachillerato|bachiller)\b/, label: 'Bachillerato' },
+  { pattern: /\b(?:universidad|universitario|universitaria)\b/, label: 'Formación universitaria' },
+];
+
+interface JobSearchLink {
+  label: string;
+  url: string;
+  hint: string;
+}
+
 function normalize(text: string): string {
   return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function containsNormalizedTerm(normalizedText: string, term: string): boolean {
+  const normalizedTerm = normalize(term).trim();
+  if (!normalizedTerm) return false;
+  const pattern = normalizedTerm
+    .split(/[\s.-]+/)
+    .filter(Boolean)
+    .map(escapeRegExp)
+    .join('[\\s.-]*');
+  return new RegExp(`(?:^|[^a-z0-9])${pattern}(?=$|[^a-z0-9])`).test(normalizedText);
+}
+
+function slugify(value: string): string {
+  const slug = normalize(value).replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  return slug || 'empleo';
+}
+
+function buildSearchLinks(profession: string, country: string): JobSearchLink[] {
+  const normalizedCountry = normalize(country).trim();
+  const links: JobSearchLink[] = [
+    {
+      label: 'LinkedIn Jobs',
+      hint: 'Red profesional y vacantes',
+      url: `https://www.linkedin.com/jobs/search/?${new URLSearchParams({ keywords: profession, location: country }).toString()}`,
+    },
+    {
+      label: 'Indeed',
+      hint: 'Agregador internacional de empleo',
+      url: `https://www.indeed.com/jobs?${new URLSearchParams({ q: profession, l: country }).toString()}`,
+    },
+    {
+      label: 'Google Jobs',
+      hint: 'Ofertas indexadas en Google',
+      url: `https://www.google.com/search?${new URLSearchParams({ q: `${profession} ${country} empleo`, ibp: 'htl;jobs' }).toString()}`,
+    },
+  ];
+
+  const computrabajoDomain = COMPUTRABAJO_DOMAINS[normalizedCountry];
+  if (computrabajoDomain) {
+    links.push({
+      label: 'Computrabajo',
+      hint: `Portal de empleo en ${country}`,
+      url: `https://www.computrabajo.${computrabajoDomain}/empleos-de-${slugify(profession)}`,
+    });
+  }
+
+  if (normalizedCountry === 'espana' || normalizedCountry === 'spain') {
+    links.push({
+      label: 'InfoJobs',
+      hint: 'Portal de empleo en España',
+      url: `https://www.infojobs.net/ofertas-trabajo?${new URLSearchParams({ palabra: profession }).toString()}`,
+    });
+  }
+
+  return links;
 }
 
 function getRelevantRole(profession: string) {
@@ -48,7 +146,7 @@ function getRelevantRole(profession: string) {
     { keywords: ['proyecto', 'administracion', 'coordinador'], title: 'Coordinador/a de proyectos' },
   ];
   const explicitMatch = professionMatches.find(({ keywords }) =>
-    keywords.some((keyword) => normalizedProfession.includes(normalize(keyword))),
+    keywords.some((keyword) => containsNormalizedTerm(normalizedProfession, keyword)),
   );
   if (explicitMatch) {
     return ROLE_REQUIREMENTS.find((role) => role.title === explicitMatch.title) ?? ROLE_REQUIREMENTS[0];
@@ -58,10 +156,15 @@ function getRelevantRole(profession: string) {
     .map((role) => ({
       role,
       score: normalize(role.title).split(/\W+/).filter((word) =>
-        word.length > 3 && normalizedProfession.includes(word),
+        word.length > 3 && containsNormalizedTerm(normalizedProfession, word),
       ).length,
     }))
     .sort((a, b) => b.score - a.score)[0]?.role ?? ROLE_REQUIREMENTS[0];
+}
+
+function detectEducation(normalizedCv: string): string {
+  const found = EDUCATION_RULES.find((rule) => rule.pattern.test(normalizedCv));
+  return found ? `${found.label} (según el CV)` : 'No se detectó formación; revisar CV';
 }
 
 export async function POST(request: NextRequest) {
@@ -90,28 +193,39 @@ export async function POST(request: NextRequest) {
 
   const { cvText, country, profession } = parsed.data;
   const normalizedCv = normalize(cvText);
-  const skills = SKILLS.filter((skill) => normalizedCv.includes(normalize(skill)));
-  const years = cvText.match(/\b(\d{1,2})\s*\+?\s*(?:años|years)\b/i);
-  const education = cvText.match(/\b(?:licenciatura|grado|maestr[ií]a|master|doctorado|phd|ingenier[ií]a|tecnicatura|bachillerato)\b/i);
+  const skills = SKILLS.filter((skill) => containsNormalizedTerm(normalizedCv, skill));
+
+  const years = normalizedCv.match(/\b(?:mas\s+de\s+)?(\d{1,2})\s*\+?\s*(?:anos?|years?)\b/);
+  let experience = 'No se detectó duración; revisar CV';
+  if (years) {
+    const count = Number(years[1]);
+    if (Number.isFinite(count) && count > 0 && count <= 60) {
+      experience = `${count} ${count === 1 ? 'año' : 'años'} (según el CV)`;
+    }
+  }
+
   const profile = {
     skills,
-    experience: years ? `${years[1]} años (extraído del CV)` : 'No se detectó duración; revisar CV',
-    education: education?.[0] ?? 'No se detectó formación; revisar CV',
+    experience,
+    education: detectEducation(normalizedCv),
   };
   const relevantRole = getRelevantRole(profession);
   const skillGap = relevantRole.keywords.filter((skill) =>
-    !normalizedCv.includes(normalize(skill)),
+    !containsNormalizedTerm(normalizedCv, skill),
   );
   const interviewQuestions = [
-    `¿Cómo has utilizado ${relevantRole.keywords[0]} en un proyecto o experiencia real?`,
-    `Para el puesto de ${relevantRole.title}, ¿cómo abordarías un problema técnico que no hayas resuelto antes?`,
+    `¿Cómo has aplicado ${relevantRole.keywords[0]} en un proyecto o experiencia real?`,
+    `Para el puesto de ${relevantRole.title}, ¿cómo resolverías un problema técnico que aún no hayas enfrentado?`,
     'Cuéntame sobre una ocasión en la que colaboraste con otras personas para resolver un reto y qué aprendiste.',
+    skillGap.length > 0
+      ? `Tu CV aún no evidencia ${skillGap[0]}. ¿Qué experiencia, formación o proyecto demuestra esa competencia?`
+      : `¿Qué resultado concreto obtuviste en tu experiencia más reciente vinculada a ${profession}?`,
   ];
 
   const query = new URLSearchParams({ keywords: profession, location: country });
   const jobs = ROLE_REQUIREMENTS.map((role, index) => {
     const matchedRequirements = role.keywords.filter((skill) =>
-      normalizedCv.includes(normalize(skill)),
+      containsNormalizedTerm(normalizedCv, skill),
     );
     const missingRequirements = role.keywords.filter((skill) =>
       !matchedRequirements.includes(skill),
@@ -151,5 +265,6 @@ export async function POST(request: NextRequest) {
       applyUrl: `https://www.linkedin.com/jobs/search/?${query.toString()}`,
       sourceLabel: 'Búsqueda orientativa · no se encontraron habilidades coincidentes en el CV',
     }],
+    searchLinks: buildSearchLinks(profession, country),
   });
 }

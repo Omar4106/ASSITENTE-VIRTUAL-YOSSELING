@@ -2,16 +2,15 @@
 
 import { useState, useCallback, useEffect } from 'react';
 import Image from 'next/image';
-import { motion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { Copy, Check, RefreshCw, CreditCard as Edit2, Trash2, Volume2, ThumbsUp, ThumbsDown, MoveHorizontal as MoreHorizontal, User, Download, Brain, ChevronDown } from 'lucide-react';
 import { useAppStore } from '@/lib/store';
+import { useHydrated } from '@/components/ui/ClientOnly';
 import type { Message } from '@/types';
-import { detectMediaGenerationIntent } from '@/lib/image-intent';
-import { translate } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { MediaDownloader } from './MediaDownloader';
 
@@ -52,15 +51,17 @@ function CodeBlock({ language, children }: { language: string; children: string 
         <span className="text-xs text-[#B3B3B3] font-mono">{language || 'text'}</span>
         <div className="flex items-center gap-3">
           <button
+            type="button"
             onClick={handleDownload}
-            className="flex items-center gap-1.5 text-xs text-[#B3B3B3] hover:text-purple-300 transition-colors"
+            className="pressable-sm flex items-center gap-1.5 rounded px-1 text-xs text-[#B3B3B3] hover:text-purple-300"
           >
             <Download size={12} />
             Descargar
           </button>
           <button
+            type="button"
             onClick={handleCopy}
-            className="flex items-center gap-1.5 text-xs text-[#B3B3B3] hover:text-white transition-colors"
+            className="pressable-sm flex items-center gap-1.5 rounded px-1 text-xs text-[#B3B3B3] hover:text-white"
           >
             {copied ? <Check size={12} className="text-green-400" /> : <Copy size={12} />}
             {copied ? 'Copiado' : 'Copiar'}
@@ -261,8 +262,6 @@ function AutoIllustration({ prompt }: { prompt: string }) {
       setLoading(true);
       setError(null);
       try {
-        // NOTA: Este endpoint usa proveedores SDXL/HuggingFace en el servidor
-        // No requiere autenticación de usuarios en Puter.com
         const res = await fetch('/api/generate-image', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -290,7 +289,7 @@ function AutoIllustration({ prompt }: { prompt: string }) {
 
   if (loading) {
     return (
-      <div className="mt-3 relative overflow-hidden rounded-xl border border-cyan-500/20 bg-gradient-to-br from-cyan-500/5 via-purple-500/10 to-black/40 aspect-square max-h-[400px] w-full flex flex-col items-center justify-center gap-3">
+      <div className="mt-3 relative overflow-hidden rounded-2xl bg-gradient-to-br from-cyan-500/5 via-purple-500/10 to-transparent aspect-square max-h-[400px] w-full flex flex-col items-center justify-center gap-3">
         <div className="relative h-14 w-14">
           <span className="absolute inset-0 rounded-full border-2 border-cyan-400/30 border-t-cyan-300 animate-spin" />
           <span className="absolute inset-2 rounded-full border-2 border-purple-400/20 border-b-purple-300 animate-spin" style={{ animationDirection: 'reverse', animationDuration: '1.2s' }} />
@@ -317,7 +316,7 @@ function AutoIllustration({ prompt }: { prompt: string }) {
   }
 
   return (
-    <a href={imageUrl} target="_blank" rel="noopener noreferrer" className="mt-3 block overflow-hidden rounded-xl border border-white/10">
+    <a href={imageUrl} target="_blank" rel="noopener noreferrer" className="mt-3 block overflow-hidden rounded-2xl bg-white/[0.03]">
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src={imageUrl}
@@ -329,8 +328,8 @@ function AutoIllustration({ prompt }: { prompt: string }) {
 }
 
 export function MessageBubble({ message, chatId, onSpeak }: Props) {
-  const { deleteMessage, regenerateResponse, editMessage, setMessageImage, settings } = useAppStore();
-  const [isMounted, setIsMounted] = useState(false);
+  const { deleteMessage, regenerateResponse, editMessage, settings } = useAppStore();
+  const isMounted = useHydrated();
   const [copied, setCopied] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [editContent, setEditContent] = useState(message.content);
@@ -362,11 +361,7 @@ export function MessageBubble({ message, chatId, onSpeak }: Props) {
     ? message.content.replace(GENERAR_DIAGRAMA_REGEX, '').replace(GENERAR_FICHA_REGEX, '').replace(GENERAR_TABLA_REGEX, '').replace(GENERAR_IMAGEN_REGEX, '').trim()
     : message.content;
 
-  useEffect(() => {
-    setIsMounted(true);
-  }, []);
-
-  const isEmptyStreaming = !isUser && message.isStreaming && !message.content && !message.reasoning && !message.imageUrl && !message.isMediaGenerating && !message.isImageGenerating;
+  const isEmptyStreaming = !isUser && message.isStreaming && !message.content && !message.reasoning && !message.imageUrl && !message.isMediaGenerating;
 
   const socialUrl = isUser && message.content
     ? (() => {
@@ -388,17 +383,14 @@ export function MessageBubble({ message, chatId, onSpeak }: Props) {
     setIsEditing(false);
   };
 
-  // La generación de imágenes ahora se maneja en lib/store.ts antes de enviar al LLM.
-  // Este componente solo muestra el estado de carga/error de la imagen.
-
   const formatTime = (ts: number) =>
     new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 10 }}
+      initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.25 }}
+      transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
       className={cn('group flex gap-3 px-4 py-3', isUser ? 'justify-end' : 'justify-start')}
       style={isEmptyStreaming ? { display: 'none' } : undefined}
     >
@@ -414,17 +406,17 @@ export function MessageBubble({ message, chatId, onSpeak }: Props) {
         </div>
       )}
 
-      <div className={cn('flex flex-col gap-1 max-w-[80%]', isUser && 'items-end')}>
+      <div className={cn('flex flex-col gap-1 min-w-0', isUser ? 'max-w-[80%] items-end' : 'max-w-[92%] flex-1')}>
         {!isUser && (
-          <span className="text-[10px] font-medium text-purple-300/80 mb-1 select-none">Yosseling</span>
+          <span className="text-[10px] font-medium text-purple-300/80 mb-1 select-none">Yosseling{message.model === 'motor-local' ? ' · Motor local' : ''}</span>
         )}
 
         <div
           className={cn(
-            'relative rounded-2xl px-4 py-3 text-sm leading-relaxed',
+            'relative text-sm leading-relaxed',
             isUser
-              ? 'text-white rounded-tr-sm'
-              : 'text-white/90 rounded-tl-sm'
+              ? 'rounded-2xl rounded-tr-sm px-4 py-3 text-white'
+              : 'text-[15px] leading-7 text-white/95'
           )}
           style={isUser ? {
             background: 'linear-gradient(135deg, rgba(124,58,237,0.75) 0%, rgba(79,70,229,0.7) 100%)',
@@ -432,13 +424,7 @@ export function MessageBubble({ message, chatId, onSpeak }: Props) {
             WebkitBackdropFilter: 'blur(16px)',
             border: '1px solid rgba(168,85,247,0.3)',
             boxShadow: '0 4px 20px rgba(124,58,237,0.2), inset 0 1px 0 rgba(255,255,255,0.1)',
-          } : {
-            background: 'rgba(12,9,28,0.72)',
-            backdropFilter: 'blur(20px)',
-            WebkitBackdropFilter: 'blur(20px)',
-            border: '1px solid rgba(124,58,237,0.12)',
-            boxShadow: '0 4px 20px rgba(0,0,0,0.25), inset 0 1px 0 rgba(255,255,255,0.04)',
-          }}
+          } : undefined}
         >
           {isEditing ? (
             <div className="flex flex-col gap-2">
@@ -469,16 +455,27 @@ export function MessageBubble({ message, chatId, onSpeak }: Props) {
                     <span className="font-medium">
                       {message.isStreaming ? 'Pensando...' : 'Pensamiento de Yosseling'}
                     </span>
-                    <ChevronDown
-                      size={13}
-                      className={cn('ml-auto transition-transform', reasoningOpen && 'rotate-180')}
-                    />
+                    <motion.span
+                    animate={{ rotate: reasoningOpen ? 180 : 0 }}
+                    transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+                    className="ml-auto flex"
+                  >
+                    <ChevronDown size={13} />
+                  </motion.span>
                   </button>
-                  {reasoningOpen && (
-                    <div className="px-3 pb-3 pt-1 text-[12px] leading-relaxed text-slate-400 whitespace-pre-wrap">
-                      {message.reasoning}
-                    </div>
-                  )}
+                  <AnimatePresence initial={false}>
+                    {reasoningOpen && (
+                      <motion.div
+                        initial={{ opacity: 0, y: -4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+                        className="px-3 pb-3 pt-1 text-[12px] leading-relaxed text-slate-400 whitespace-pre-wrap"
+                      >
+                        {message.reasoning}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </div>
               )}
               {message.isMediaGenerating && message.mediaType !== 'image' && (
@@ -500,7 +497,7 @@ export function MessageBubble({ message, chatId, onSpeak }: Props) {
                 </div>
               )}
               {message.imageUrl && !message.videoUrl && (
-                <a href={message.imageUrl} target="_blank" rel="noopener noreferrer" className="mt-2 block overflow-hidden rounded-xl border border-white/10">
+                <a href={message.imageUrl} target="_blank" rel="noopener noreferrer" className="media-frame mt-2 block overflow-hidden rounded-xl border border-white/10">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={message.imageUrl} alt="Imagen generada por Yosseling" className="max-h-[520px] w-full object-cover" />
                 </a>
@@ -516,7 +513,7 @@ export function MessageBubble({ message, chatId, onSpeak }: Props) {
                 </div>
               )}
               {message.videoUrl && (
-                <div className="mt-3 w-full max-w-2xl overflow-hidden rounded-xl border border-cyan-300/15 bg-black/25">
+                <div className="media-frame mt-3 w-full max-w-2xl overflow-hidden rounded-xl border border-cyan-300/15 bg-black/25">
                   <video controls playsInline preload="metadata" className="max-h-[520px] w-full" src={message.videoUrl}>
                     Tu navegador no puede reproducir este video.
                   </video>
@@ -564,7 +561,6 @@ export function MessageBubble({ message, chatId, onSpeak }: Props) {
                 <p className="whitespace-pre-wrap">{displayContent}</p>
               ))}
 
-
               {/* Auto diagrama (SVG dinámico) */}
               {!isUser && !message.isStreaming && generarDiagramaPrompt && (
                 <DiagramFlow elements={JSON.parse(generarDiagramaPrompt)} />
@@ -608,7 +604,7 @@ export function MessageBubble({ message, chatId, onSpeak }: Props) {
         </div>
 
         <div className={cn(
-          'flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity',
+          'flex items-center gap-1 transition-opacity duration-150 max-md:opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100',
           isUser ? 'flex-row-reverse' : 'flex-row'
         )}>
           <span className="text-[10px] text-[#B3B3B3]/50">{isMounted ? formatTime(message.timestamp) : ''}</span>
@@ -648,11 +644,13 @@ function ActionBtn({
 }) {
   return (
     <button
+      type="button"
       title={label}
+      aria-label={label}
       onClick={onClick}
       className={cn(
-        'p-1 rounded transition-colors',
-        danger ? 'text-[#B3B3B3] hover:text-red-400' : 'text-[#B3B3B3] hover:text-white'
+        'pressable-sm rounded-md p-1',
+        danger ? 'text-[#B3B3B3] hover:bg-red-500/10 hover:text-red-400' : 'text-[#B3B3B3] hover:bg-white/10 hover:text-white'
       )}
     >
       {icon}

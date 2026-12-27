@@ -57,7 +57,7 @@ Luego ejecuta y revisa la respuesta.
 ```env
 # Configuración de Puter para generación de imágenes
 # Genera este token desde: https://puter.com/settings/api-tokens
-PUTER_AUTH_TOKEN=puter/eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+PUTER_AUTH_TOKEN=
 ```
 
 El endpoint lee `PUTER_AUTH_TOKEN` únicamente en el servidor; no uses el prefijo `NEXT_PUBLIC_` para no exponer el token al cliente.
@@ -177,11 +177,11 @@ Yosseling: [Imagen de gato astronauta]
 2. Asegúrate de que CONTIENE la línea con el token
 3. Usa este formato:
    ```env
-   PUTER_AUTH_TOKEN=puter/...
+   PUTER_AUTH_TOKEN=
    ```
 4. Usa triple comillas en Windows para incluir caracteres especiales:
    ```env
-   PUTER_AUTH_TOKEN="puter/eyJhbGciOi..."
+   PUTER_AUTH_TOKEN=
    ```
 5. Reinicia el servidor después de cada cambio
 
@@ -260,5 +260,5 @@ Yosseling: [Imagen de gato astronauta]
 
 ```env
 # Puter API Configuration (server-only)
-PUTER_AUTH_TOKEN=puter/your-token-here
+PUTER_AUTH_TOKEN=
 ```

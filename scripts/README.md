@@ -68,7 +68,7 @@ Copia las variables de entorno generadas al archivo `.env.local`:
 ```env
 PUTER_USERNAME=usuario@puter.com
 PUTER_PASSWORD=tu-password-secreto
-NEXT_PUBLIC_PUTER_JWT_SECRET=tu-jwt-secret-genrico-aqui
+NEXT_PUBLIC_PUTER_JWT_SECRET=[CONFIGURAR_EN_ENV]
 ```
 
 ### Paso 3: Instalar dependencias

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getEnvVar } from '@/lib/env';
+import { getFreeLlmApiConfig } from '@/lib/freellmapi';
 import { checkRateLimit, getClientIp, sanitizeInput } from '@/lib/security';
 import { STT_MODEL, getVisionModelForProvider } from '@/lib/ai-config';
 import type { Provider } from '@/types';
@@ -149,7 +150,7 @@ async function fetchVideoBuffer(videoUrl: string): Promise<ArrayBuffer | null> {
   }
 }
 
-async function transcribeAudio(videoBuffer: ArrayBuffer, groqKey: string): Promise<string> {
+async function transcribeWithGroq(videoBuffer: ArrayBuffer, groqKey: string): Promise<string> {
   try {
     const audioBlob = new Blob([videoBuffer], { type: 'video/mp4' });
     const formData = new FormData();
@@ -168,6 +169,70 @@ async function transcribeAudio(videoBuffer: ArrayBuffer, groqKey: string): Promi
     return whisperData.text ?? '';
   } catch (err) {
     console.error('[Analyze] Transcription failed:', err instanceof Error ? err.message : String(err));
+    return '';
+  }
+}
+
+async function transcribeWithFreeLlmApi(
+  videoBuffer: ArrayBuffer,
+  baseUrl: string,
+  apiKey: string,
+  model: string,
+): Promise<string> {
+  try {
+    const audioBlob = new Blob([videoBuffer], { type: 'video/mp4' });
+    const formData = new FormData();
+    formData.append('file', audioBlob, 'video.mp4');
+    formData.append('model', model);
+    formData.append('language', 'es');
+
+    const res = await fetch(`${baseUrl}/audio/transcriptions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: formData,
+      signal: AbortSignal.timeout(60000),
+    });
+    if (!res.ok) {
+      console.error('[Analyze] FreeLLMAPI transcription status:', res.status);
+      return '';
+    }
+    const data = await res.json() as { text?: string };
+    return data.text ?? '';
+  } catch (err) {
+    console.error('[Analyze] FreeLLMAPI transcription failed:', err instanceof Error ? err.message : String(err));
+    return '';
+  }
+}
+
+async function analyzeTextWithFreeLlmApi(
+  prompt: string,
+  baseUrl: string,
+  apiKey: string,
+  model: string,
+): Promise<string> {
+  try {
+    const res = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model,
+        messages: [{ role: 'user', content: prompt }],
+        max_tokens: 2048,
+        temperature: 0.7,
+      }),
+      signal: AbortSignal.timeout(60000),
+    });
+    if (!res.ok) {
+      console.error('[Analyze] FreeLLMAPI chat status:', res.status);
+      return '';
+    }
+    const data = await res.json() as { choices?: Array<{ message?: { content?: string } }> };
+    return data.choices?.[0]?.message?.content ?? '';
+  } catch (err) {
+    console.error('[Analyze] FreeLLMAPI chat failed:', err instanceof Error ? err.message : String(err));
     return '';
   }
 }
@@ -244,16 +309,24 @@ export async function POST(req: NextRequest) {
     }
 
     const groqKey = getEnvVar('GROQ_API_KEY');
+    const freeLlm = getFreeLlmApiConfig();
 
-    // Step 3: Transcribe audio via Whisper
+    // Step 3: Transcribe audio — FreeLLMAPI primero, luego Groq si hay clave.
     let transcription = '';
-    if (groqKey) {
-      transcription = await transcribeAudio(videoBuffer, groqKey);
+    if (freeLlm) {
+      transcription = await transcribeWithFreeLlmApi(videoBuffer, freeLlm.baseUrl, freeLlm.apiKey, freeLlm.mediaModel);
+    }
+    if (!transcription && groqKey) {
+      transcription = await transcribeWithGroq(videoBuffer, groqKey);
     }
 
-    // Step 4: Analyze with vision model
+    // Step 4: Analyze the content — FreeLLMAPI primero, luego Groq.
+    const analysisPrompt = `Eres Yosseling. ${question}\n\nTranscripción del audio del video: "${transcription.slice(0, 2000)}"\n\nAnaliza el video basándote en la transcripción del audio. Describe qué está sucediendo, el contexto, las personas y los elementos principales. Responde en español.`;
     let visualAnalysis = '';
-    if (groqKey) {
+    if (freeLlm) {
+      visualAnalysis = await analyzeTextWithFreeLlmApi(analysisPrompt, freeLlm.baseUrl, freeLlm.apiKey, freeLlm.model);
+    }
+    if (!visualAnalysis && groqKey) {
       visualAnalysis = await analyzeWithVision(question, transcription, groqKey);
     }
 

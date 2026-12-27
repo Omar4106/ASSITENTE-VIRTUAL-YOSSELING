@@ -9,6 +9,12 @@ export interface JobMatch {
   sourceLabel: string;
 }
 
+export interface JobSearchLink {
+  label: string;
+  url: string;
+  hint: string;
+}
+
 export interface JobRadarResponse {
   profile: {
     skills: string[];
@@ -18,4 +24,5 @@ export interface JobRadarResponse {
   skillGap: string[];
   interviewQuestions: string[];
   jobs: JobMatch[];
+  searchLinks?: JobSearchLink[];
 }

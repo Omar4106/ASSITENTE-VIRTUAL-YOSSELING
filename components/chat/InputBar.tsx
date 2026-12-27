@@ -2,17 +2,18 @@
 
 import { useState, useRef, useCallback, KeyboardEvent, useEffect } from 'react';
 import dynamic from 'next/dynamic';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import {
   Send, Square, Mic, MicOff, Paperclip, Image as ImageIcon, FileText,
   Printer, X, Maximize2, Minimize2, Sparkles, WandSparkles, Music2, Film, Camera,
-  MoreHorizontal
+  MoreHorizontal, Bot, Globe
 } from 'lucide-react';
 import { useAppStore } from '@/lib/store';
-import type { ImageGenerationProvider } from '@/types';
+import { translate } from '@/lib/i18n';
+import type { AgentRole, ImageGenerationProvider } from '@/types';
+import { AGENT_PROFILES, AGENT_ROLE_IDS, getAgentProfile } from '@/lib/agents';
 import { useVoice } from '@/hooks/useVoice';
 import { useFileUpload } from '@/hooks/useFileUpload';
-import { translate } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { VoiceMode, type VoiceModeStatus } from '@/components/tools/VoiceMode';
 
@@ -50,9 +51,14 @@ export function InputBar() {
     isStreaming, stopStreaming, sendMessage,
     pendingFiles, removePendingFile, clearPendingFiles,
     isListening, isSpeaking, composerDraft, setComposerDraft,
+    agentMode, setAgentMode, agentState, setAgentRole, runAgentTask, openWebExplorer,
   } = useAppStore();
-  const language = useAppStore((state) => state.settings.language);
-  const { startListening, stopListening } = useVoice();
+  const language = useAppStore(state => state.settings.language);
+  const activeAgent = getAgentProfile(agentState.role);
+  const { startListening, stopListening, dictationPhase } = useVoice();
+  const dictating = dictationPhase !== 'idle';
+  const dictationLabel = dictationPhase === 'recording' ? 'Detener y transcribir'
+    : dictating ? 'Cancelar dictado' : 'Dictar mensaje';
   const { processFiles, isProcessing, processingName, error, clearError } = useFileUpload();
 
   const [input, setInput] = useState('');
@@ -68,17 +74,47 @@ export function InputBar() {
   const [voiceStatus, setVoiceStatus] = useState(INITIAL_VOICE_STATUS);
   const [visionStatus, setVisionStatus] = useState(INITIAL_VISION_STATUS);
   const [imageProvider, setImageProvider] = useState<Exclude<ImageGenerationProvider, 'auto'>>('fal');
+  const [isMoreOpen, setIsMoreOpen] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
-  const cameraInputRef = useRef<HTMLInputElement>(null);
   const visionQuestionRef = useRef<VisionQuestionHandler | null>(null);
+  const moreRef = useRef<HTMLDivElement>(null);
+  const reduceMotion = useReducedMotion();
 
   useEffect(() => {
-    const handleOpenVision = () => setIsVisionActive(true);
-    window.addEventListener('yosseling:open-vision', handleOpenVision);
-    return () => window.removeEventListener('yosseling:open-vision', handleOpenVision);
+    if (!isMoreOpen) return;
+    const handlePointer = (event: MouseEvent | TouchEvent) => {
+      if (!moreRef.current?.contains(event.target as Node)) setIsMoreOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointer);
+    document.addEventListener('touchstart', handlePointer);
+    return () => {
+      document.removeEventListener('mousedown', handlePointer);
+      document.removeEventListener('touchstart', handlePointer);
+    };
+  }, [isMoreOpen]);
+
+  useEffect(() => {
+    if (!isMediaDialogOpen && !isMoreOpen) return;
+    const handleKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (isMediaDialogOpen) setIsMediaDialogOpen(false);
+      else if (isMoreOpen) setIsMoreOpen(false);
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [isMediaDialogOpen, isMoreOpen]);
+
+  // La vista previa solo pide acceso a la cámara. El micrófono se activa por separado.
+  const openVision = useCallback(() => {
+    setIsVisionActive(true);
   }, []);
+
+  useEffect(() => {
+    window.addEventListener('yosseling:open-vision', openVision);
+    return () => window.removeEventListener('yosseling:open-vision', openVision);
+  }, [openVision]);
 
   const registerVisionQuestionHandler = useCallback((handler: VisionQuestionHandler | null) => {
     visionQuestionRef.current = handler;
@@ -92,54 +128,69 @@ export function InputBar() {
   }, [isVisionActive]);
 
   const toggleVoiceMode = () => {
+    if (dictating) return;
     window.dispatchEvent(new Event(voiceStatus.active ? 'yosseling:voice-stop' : 'yosseling:voice-start'));
   };
 
-  const toggleVisionMode = () => {
+  const toggleVisionMode = useCallback(() => {
     if (isVisionActive) {
       visionQuestionRef.current = null;
       setIsVisionActive(false);
       setVisionStatus(INITIAL_VISION_STATUS);
     } else {
-      setVisionStatus(INITIAL_VISION_STATUS);
-      setIsVisionActive(true);
+      openVision();
     }
-  };
+  }, [isVisionActive, openVision]);
 
   useEffect(() => {
     if (!composerDraft) return;
-    setInput(composerDraft);
-    setComposerDraft('');
-    window.setTimeout(() => {
+    const frame = window.requestAnimationFrame(() => {
+      setInput(composerDraft);
+      setComposerDraft('');
       textareaRef.current?.focus();
       if (textareaRef.current) {
         const end = textareaRef.current.value.length;
         textareaRef.current.selectionStart = end;
         textareaRef.current.selectionEnd = end;
       }
-    }, 0);
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, [composerDraft, setComposerDraft]);
 
   const handleSend = useCallback(async () => {
     const content = input.trim();
     if (!content && pendingFiles.length === 0) return;
     if (isStreaming) return;
+
+    if (isVisionActive && content && !pendingFiles.length && visionStatus.cameraActive) {
+      if (visionStatus.isAnalyzing || !visionQuestionRef.current) return;
+      if (voiceStatus.active) {
+        setInput('');
+        window.dispatchEvent(new CustomEvent<string>('yosseling:vision-question', { detail: content }));
+      } else {
+        // No SpeechRecognition dependency. Keep the question editable if the request fails.
+        const draft = input;
+        try {
+          await visionQuestionRef.current(content);
+          setInput(current => current === draft ? '' : current);
+        } catch { /* LiveVision displays the error next to the frame. */ }
+      }
+      return;
+    }
+
     setInput('');
     const files = [...pendingFiles];
-    const sourceImage = files.find(file => file.type.startsWith('image/') && file.dataUrl)?.dataUrl;
-    const normalized = content.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-    const editRequest = /\b(?:edita(?:r|la|lo)?|transforma(?:r|la|lo)?|convierte(?:r|la|lo)?|estilo anime|estilo dibujo|haz(?:la|lo)?\s+(?:en|estilo)|dibujala|dibujalo)\b/.test(normalized);
-    const videoRequest = /\b(?:video|clip|anima(?:r|la|lo)?|animacion)\b/.test(normalized);
-    const detectedMediaMode = sourceImage && videoRequest
-      ? 'video'
-      : sourceImage && editRequest
-        ? 'edit-image'
-        : undefined;
+
+    // Modo Agente: resolver el objetivo paso a paso con herramientas reales.
+    if (agentMode && content && files.length === 0) {
+      clearPendingFiles();
+      await runAgentTask(content);
+      return;
+    }
+
     clearPendingFiles();
-    await sendMessage(content, files.length > 0 ? files : undefined, detectedMediaMode
-      ? { mediaMode: detectedMediaMode, imageDataUrl: sourceImage }
-      : undefined);
-  }, [input, pendingFiles, isStreaming, clearPendingFiles, sendMessage]);
+    await sendMessage(content, files.length > 0 ? files : undefined);
+  }, [input, pendingFiles, isStreaming, isVisionActive, visionStatus.cameraActive, visionStatus.isAnalyzing, voiceStatus.active, clearPendingFiles, sendMessage, agentMode, runAgentTask]);
 
   const openMediaDialog = useCallback((mode: typeof mediaMode) => {
     setMediaMode(mode);
@@ -199,9 +250,10 @@ export function InputBar() {
   };
 
   const handleVoice = () => {
-    if (isListening) {
+    if (dictating) {
       stopListening();
     } else {
+      if (voiceStatus.active) window.dispatchEvent(new Event('yosseling:voice-stop'));
       startListening(text => setInput(prev => prev + (prev ? ' ' : '') + text));
     }
   };
@@ -218,7 +270,7 @@ export function InputBar() {
   };
 
   return (
-    <div className="px-3 pb-3 pt-2 sm:px-4 sm:pb-4">
+    <div className="chat-composer mx-auto w-full max-w-[900px] px-3 pb-2 pt-2 sm:px-5 sm:pb-4">
       {isProcessing && (
         <div className="mb-3 flex items-center gap-2 rounded-lg border border-cyan-400/20 bg-cyan-400/10 px-3 py-2 text-xs text-cyan-200">
           <span className="h-2 w-2 animate-pulse rounded-full bg-cyan-300" />
@@ -235,9 +287,10 @@ export function InputBar() {
       <AnimatePresence>
         {pendingFiles.length > 0 && (
           <motion.div
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: 'auto' }}
-            exit={{ opacity: 0, height: 0 }}
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 6 }}
+            transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
             className="flex flex-wrap gap-2 mb-3"
           >
             {pendingFiles.map(file => (
@@ -250,7 +303,7 @@ export function InputBar() {
                 )}
                 <span className="text-xs text-white/80 truncate max-w-[100px]">{file.name}</span>
                 <span className="text-[10px] text-[#B3B3B3]">{(file.size / 1024).toFixed(0)}KB</span>
-                <button onClick={() => removePendingFile(file.id)} className="text-[#B3B3B3] hover:text-white transition-colors">
+                <button type="button" aria-label={`Quitar ${file.name}`} onClick={() => removePendingFile(file.id)} className="icon-btn rounded p-0.5 text-[#B3B3B3] hover:bg-white/10 hover:text-white">
                   <X size={12} />
                 </button>
               </div>
@@ -261,95 +314,143 @@ export function InputBar() {
 
       {/* Main input */}
       <div
+        data-dragging={isDragging}
         className={cn(
-          'relative rounded-2xl border transition-all',
-          isDragging ? 'border-purple-500/60' : 'border-white/[0.08]',
-          'focus-within:border-purple-500/50'
+          'composer-shell relative rounded-2xl border',
+          isDragging ? 'border-purple-500/60' : 'border-white/[0.08]'
         )}
-        style={{
-          background: 'rgba(10,8,22,0.75)',
-          backdropFilter: 'blur(20px)',
-          WebkitBackdropFilter: 'blur(20px)',
-          boxShadow: '0 8px 32px rgba(0,0,0,0.3), inset 0 1px 0 rgba(255,255,255,0.04)',
-        }}
         onDragOver={e => { e.preventDefault(); setIsDragging(true); }}
         onDragLeave={() => setIsDragging(false)}
         onDrop={handleDrop}
       >
         <textarea
+          aria-label="Mensaje para Yosseling"
           ref={textareaRef}
           value={input}
           onChange={e => { setInput(e.target.value); autoResize(); }}
           onKeyDown={handleKeyDown}
-          placeholder={translate(language, 'chat.placeholder')}
+          placeholder={agentMode
+            ? `${activeAgent.name}: ${activeAgent.example}…`
+            : 'Pregunta a Yosseling…'}
           rows={1}
           className="w-full bg-transparent text-white text-sm placeholder-[#B3B3B3]/50 resize-none outline-none px-4 pt-4 pb-2 max-h-[200px] overflow-y-auto"
           style={{ minHeight: '52px' }}
         />
 
         {/* Toolbar */}
-        <div className="relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1.5 gap-y-1 px-2 pb-2 sm:gap-x-2 sm:px-3 sm:pb-3">
+        <div className="composer-tools relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1.5 gap-y-1 px-2 pb-2 sm:gap-x-2 sm:px-3 sm:pb-3">
           <div className="flex min-w-0 flex-1 items-center gap-1">
-            <label className="sr-only" htmlFor="chat-output-mode">{translate(language, 'chat.responseType')}</label>
+            <label className="sr-only" htmlFor="chat-output-mode">Tipo de respuesta</label>
             <select
               id="chat-output-mode"
               value={outputMode}
               onChange={(event) => handleOutputModeSelect(event.target.value)}
               className="h-9 max-w-[64px] shrink-0 rounded-lg border border-purple-300/15 bg-[#171523] px-1 text-[10px] text-white/80 outline-none focus:border-purple-300/40 sm:max-w-none sm:px-2 sm:text-xs"
             >
-              <option value="text">{translate(language, 'chat.text')}</option>
-              <option value="image">{translate(language, 'chat.image')}</option>
-              <option value="audio">{translate(language, 'chat.audio')}</option>
-              <option value="video">{translate(language, 'chat.video')}</option>
+              <option value="text">Texto</option>
+              <option value="image">Imagen</option>
+              <option value="audio">Audio</option>
+              <option value="video">Video</option>
             </select>
             <ToolBtn icon={<Paperclip size={15} />} label={translate(language, 'chat.attachFiles')} onClick={() => fileInputRef.current?.click()} />
             <ToolBtn
-              icon={isListening ? <MicOff size={15} className="text-red-400" /> : <Mic size={15} />}
-              label={isListening ? translate(language, 'chat.stopVoice') : translate(language, 'chat.microphone')}
+              icon={<Mic size={15} className={isListening ? 'text-red-400' : undefined} />}
+              label={dictationLabel}
               onClick={handleVoice}
-              active={isListening}
+              active={dictating}
             />
-            <details className="group relative shrink-0">
-              <summary
+            <ToolBtn
+              icon={<Bot size={15} />}
+              label={agentMode ? 'Desactivar Modo Agente' : 'Activar Modo Agente'}
+              onClick={() => setAgentMode(!agentMode)}
+              active={agentMode}
+              highlight={agentMode ? 'agent' : undefined}
+            />
+            {agentMode && (
+              <>
+                <label className="sr-only" htmlFor="agent-role-select">Agente especializado</label>
+                <select
+                  id="agent-role-select"
+                  value={agentState.role}
+                  onChange={(event) => setAgentRole(event.target.value as AgentRole)}
+                  title="Elegir agente especializado"
+                  className="hidden h-9 max-w-[148px] shrink-0 rounded-lg border border-cyan-300/20 bg-[#141322] px-2 text-[11px] text-cyan-100 outline-none transition-colors duration-150 focus:border-cyan-300/50 sm:block"
+                >
+                  {AGENT_ROLE_IDS.map((roleId) => (
+                    <option key={roleId} value={roleId} className="bg-[#141322] text-white">
+                      {AGENT_PROFILES[roleId].name}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
+            <div ref={moreRef} className="relative shrink-0">
+              <button
+                type="button"
                 aria-label={translate(language, 'chat.more')}
+                aria-haspopup="menu"
+                aria-expanded={isMoreOpen}
                 title={translate(language, 'chat.more')}
-                className="flex h-9 w-9 cursor-pointer list-none items-center justify-center rounded-lg text-[#B3B3B3] transition-colors hover:bg-white/5 hover:text-white [&::-webkit-details-marker]:hidden"
+                onClick={() => setIsMoreOpen((open) => !open)}
+                className={cn(
+                  'icon-btn flex h-9 w-9 items-center justify-center rounded-lg',
+                  isMoreOpen ? 'bg-white/10 text-white' : 'text-[#B3B3B3] hover:bg-white/5 hover:text-white'
+                )}
               >
                 <MoreHorizontal size={17} />
-              </summary>
-              <div className="absolute bottom-full left-0 z-30 mb-2 flex min-w-44 flex-col gap-1 rounded-xl border border-white/10 bg-[#111018] p-1.5 shadow-xl shadow-black/40">
-                <ToolMenuBtn icon={<ImageIcon size={15} />} label={translate(language, 'chat.attachImage')} onClick={() => imageInputRef.current?.click()} />
-                <ToolMenuBtn icon={<Camera size={15} />} label={translate(language, 'chat.takePhoto')} onClick={() => cameraInputRef.current?.click()} />
-                <ToolMenuBtn icon={<Printer size={15} />} label={translate(language, 'chat.print')} onClick={handlePrint} />
-                <ToolMenuBtn
-                  icon={expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-                  label={translate(language, expanded ? 'chat.collapseEditor' : 'chat.expandEditor')}
-                  onClick={() => setExpanded(!expanded)}
-                />
-              </div>
-            </details>
+              </button>
+              <AnimatePresence>
+                {isMoreOpen && (
+                  <motion.div
+                    role="menu"
+                    initial={{ opacity: 0, scale: 0.96, y: 6 }}
+                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.97, y: 4 }}
+                    transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+                    style={{ transformOrigin: 'bottom left' }}
+                    className="absolute bottom-full left-0 z-30 mb-2 flex w-48 flex-col gap-1 rounded-xl border border-white/10 bg-[#111018] p-1.5 shadow-xl shadow-black/40"
+                  >
+                    <ToolMenuBtn icon={<ImageIcon size={15} />} label={translate(language, 'chat.attachImage')} onClick={() => { setIsMoreOpen(false); imageInputRef.current?.click(); }} />
+                    <ToolMenuBtn icon={<Camera size={15} />} label="Abrir cámara en vivo" onClick={() => { setIsMoreOpen(false); openVision(); }} />
+                    <ToolMenuBtn icon={<Globe size={15} />} label="Buscar en internet" onClick={() => { setIsMoreOpen(false); openWebExplorer(); }} />
+                    <ToolMenuBtn
+                      icon={<Bot size={15} />}
+                      label={agentMode ? 'Desactivar Modo Agente' : 'Activar Modo Agente'}
+                      onClick={() => { setIsMoreOpen(false); setAgentMode(!agentMode); }}
+                    />
+                    <ToolMenuBtn icon={<Printer size={15} />} label={translate(language, 'chat.print')} onClick={() => { setIsMoreOpen(false); handlePrint(); }} />
+                    <ToolMenuBtn
+                      icon={expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+                      label={expanded ? 'Contraer editor' : 'Expandir editor'}
+                      onClick={() => { setIsMoreOpen(false); setExpanded(!expanded); }}
+                    />
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
           </div>
 
           <div className="col-span-2 flex items-center justify-center gap-2 sm:absolute sm:left-1/2 sm:top-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2">
             <div className="relative h-14 w-14 shrink-0 sm:h-[58px] sm:w-[58px]">
               <motion.div
                 aria-hidden="true"
-                className="absolute -inset-1 rounded-full opacity-70 blur-[5px] transition-opacity duration-300 hover:opacity-100"
+                className="absolute -inset-1 rounded-full opacity-70 blur-[5px] transition-opacity duration-200 hover:opacity-100"
                 style={{
-                  background: 'conic-gradient(from 0deg, #f472b6, #a78bfa, #67e8f9, #4ade80, #facc15, #fb7185, #f472b6)',
+                  background: 'conic-gradient(from 0deg, #7550c8, #a78bfa, #67e8f9, #7550c8)',
                 }}
-                animate={{ rotate: 360 }}
-                transition={{ duration: 12, ease: 'linear', repeat: Infinity }}
+                animate={reduceMotion || !voiceStatus.active ? undefined : { rotate: 360 }}
+                transition={reduceMotion ? undefined : { duration: 12, ease: 'linear', repeat: Infinity }}
               />
               <motion.button
                 type="button"
-                whileHover={{ scale: 1.07 }}
+                whileHover={reduceMotion ? undefined : { scale: 1.04 }}
                 whileTap={{ scale: 0.94 }}
                 onClick={toggleVoiceMode}
+                disabled={dictating}
                 aria-label={voiceStatus.active ? 'Detener conversación por voz' : 'Iniciar conversación por voz'}
                 aria-pressed={voiceStatus.active}
                 title={voiceStatus.active ? 'Detener conversación por voz' : 'Hablar con Yosseling'}
-                className={`absolute inset-[3px] z-10 flex items-center justify-center overflow-hidden rounded-full border text-white transition-shadow duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-200 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0b0a15] ${
+                className={`absolute inset-[3px] z-10 flex items-center justify-center overflow-hidden rounded-full border text-white transition-shadow duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-200 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0b0a15] ${
                   voiceStatus.active
                     ? 'border-cyan-100/70 shadow-[inset_0_0_18px_rgba(103,232,249,0.55),0_0_22px_rgba(192,132,252,0.65)]'
                     : 'border-white/35 shadow-[inset_0_0_14px_rgba(167,139,250,0.35)] hover:shadow-[inset_0_0_18px_rgba(103,232,249,0.55),0_0_18px_rgba(192,132,252,0.5)]'
@@ -359,17 +460,17 @@ export function InputBar() {
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-1 rounded-full opacity-95"
                   style={{
-                    background: 'radial-gradient(circle at center, rgba(11,10,21,0.12) 8%, transparent 58%), conic-gradient(from 30deg, #fb7185, #facc15, #4ade80, #22d3ee, #818cf8, #e879f9, #fb7185)',
+                    background: 'radial-gradient(circle at center, rgba(11,10,21,0.12) 8%, transparent 58%), conic-gradient(from 30deg, #6958db, #45a7bb, #8066c5, #7c50dc, #6958db)',
                     filter: 'blur(2px) saturate(1.45)',
                   }}
-                  animate={{ rotate: -360, scale: [1, 1.04, 1] }}
-                  transition={{
+                  animate={reduceMotion || !voiceStatus.active ? undefined : { rotate: -360, scale: [1, 1.04, 1] }}
+                  transition={reduceMotion ? undefined : {
                     rotate: { duration: 7, ease: 'linear', repeat: Infinity },
                     scale: { duration: 3.5, ease: 'easeInOut', repeat: Infinity },
                   }}
                 />
                 <span className="absolute inset-1 rounded-full bg-[#11101b]/15 backdrop-blur-[1px]" />
-                {voiceStatus.active
+                {voiceStatus.active && !voiceStatus.listening
                   ? <MicOff size={18} className="relative z-10 drop-shadow-[0_0_5px_rgba(165,243,252,0.9)]" />
                   : <Mic size={18} className="relative z-10 drop-shadow-[0_0_5px_rgba(165,243,252,0.9)]" />}
               </motion.button>
@@ -382,7 +483,7 @@ export function InputBar() {
               aria-label={isVisionActive ? 'Desactivar visión en directo' : 'Activar visión en directo'}
               aria-pressed={isVisionActive}
               title={isVisionActive ? 'Desactivar visión en directo' : 'Activar visión en directo'}
-              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border text-emerald-200 transition-all duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-200 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0b0a15] ${
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border text-emerald-200 transition-[background-color,border-color,color,box-shadow] duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-200 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0b0a15] ${
                 visionStatus.cameraActive
                   ? 'border-emerald-200/80 bg-emerald-300/25 text-white shadow-[0_0_25px_rgba(16,185,129,0.55)]'
                   : isVisionActive
@@ -396,12 +497,13 @@ export function InputBar() {
 
           <motion.button
             type="button"
-            whileHover={{ scale: 1.05 }}
-            whileTap={{ scale: 0.95 }}
+            whileTap={reduceMotion ? undefined : { scale: 0.94 }}
             onClick={isStreaming ? stopStreaming : handleSend}
             disabled={!isStreaming && !input.trim() && pendingFiles.length === 0}
+            aria-label={isStreaming ? 'Detener respuesta' : 'Enviar mensaje'}
+            title={isStreaming ? 'Detener respuesta' : 'Enviar mensaje'}
             className={cn(
-              'col-start-2 row-start-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-all sm:h-10 sm:w-10',
+              'pressable col-start-2 row-start-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl sm:h-10 sm:w-10',
               isStreaming
                 ? 'bg-red-500/20 border border-red-500/30 text-red-400 hover:bg-red-500/30'
                 : (input.trim() || pendingFiles.length > 0)
@@ -421,7 +523,10 @@ export function InputBar() {
           voiceStatus.error || visionStatus.error ? 'text-red-300' : voiceStatus.active || visionStatus.cameraActive ? 'text-emerald-200/75' : 'text-[#B3B3B3]/40'
         }`}
       >
-        {voiceStatus.error || visionStatus.error
+        {dictationPhase === 'requesting' ? 'Esperando permiso del micrófono · Pulsa de nuevo para cancelar'
+          : dictationPhase === 'recording' ? 'Grabando hasta 90 s · Pulsa de nuevo para transcribir'
+          : dictationPhase === 'transcribing' ? 'Transcribiendo · Pulsa de nuevo para cancelar'
+          : voiceStatus.error || visionStatus.error
           ? voiceStatus.error || visionStatus.error
           : voiceStatus.active
             ? voiceStatus.listening
@@ -434,18 +539,32 @@ export function InputBar() {
                     ? 'Reconectando micrófono…'
                     : 'Micrófono activo'
             : visionStatus.cameraActive
-              ? 'Visión activa; solo se transmite un fotograma al preguntar por voz.'
-              : 'Yosseling puede cometer errores. Verifica la información importante.'}
+              ? 'Visión activa · Cada pregunta por texto o voz envía una captura.'
+              : agentMode
+                ? 'Modo Agente activo: describe un objetivo y lo resolveré paso a paso con búsqueda, lectura y herramientas.'
+                : 'Yosseling puede cometer errores. Verifica la información importante.'}
       </p>
 
-      {isMediaDialogOpen && (
-        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm" onMouseDown={(event) => {
-          if (event.target === event.currentTarget) setIsMediaDialogOpen(false);
-        }}>
-          <section
+      <AnimatePresence>
+        {isMediaDialogOpen && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18 }}
+          className="fixed inset-0 z-[90] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setIsMediaDialogOpen(false);
+          }}
+        >
+          <motion.section
             role="dialog"
             aria-modal="true"
             aria-labelledby="media-generation-title"
+            initial={{ opacity: 0, scale: 0.96, y: 12 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.97, y: 8 }}
+            transition={{ type: 'spring', duration: 0.45, bounce: 0.18 }}
             className="max-h-[90dvh] w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl border border-purple-300/15 bg-[#111018] p-4 shadow-2xl shadow-black/50 sm:p-5"
           >
             <div className="flex items-start justify-between gap-3">
@@ -467,7 +586,7 @@ export function InputBar() {
                         : 'Elige velocidad o precisión. La clave se mantiene en el servidor.'}
                 </p>
               </div>
-              <button type="button" onClick={() => setIsMediaDialogOpen(false)} aria-label="Cerrar" className="rounded-lg p-1.5 text-white/50 hover:bg-white/10 hover:text-white">
+              <button type="button" onClick={() => setIsMediaDialogOpen(false)} aria-label="Cerrar" className="icon-btn rounded-lg p-1.5 text-white/50 hover:bg-white/10 hover:text-white">
                 <X size={16} />
               </button>
             </div>
@@ -504,7 +623,7 @@ export function InputBar() {
                 </span>
                 <div className="flex gap-2">
                   <button type="button" onClick={() => imageInputRef.current?.click()} className="rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-white/70 hover:bg-white/5">Elegir imagen</button>
-                  <button type="button" onClick={() => cameraInputRef.current?.click()} className="rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-white/70 hover:bg-white/5">Cámara</button>
+                  <button type="button" onClick={() => { setIsMediaDialogOpen(false); openVision(); }} className="rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-white/70 hover:bg-white/5">Cámara</button>
                 </div>
               </div>
             )}
@@ -528,7 +647,7 @@ export function InputBar() {
               type="button"
               disabled={imagePrompt.trim().length < 3 || isStreaming || (mediaMode === 'edit-image' && !pendingFiles.some(file => file.type.startsWith('image/') && file.dataUrl))}
               onClick={() => void handleGenerateMedia()}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-purple-600 to-fuchsia-600 px-4 py-2.5 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+              className="pressable inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-purple-600 to-fuchsia-600 px-4 py-2.5 text-sm font-medium text-white hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
             >
               {mediaMode === 'audio' ? <Music2 size={15} />
                 : mediaMode === 'video' ? <Film size={15} />
@@ -539,9 +658,10 @@ export function InputBar() {
                   : mediaMode === 'edit-image' ? 'Transformar imagen'
                     : 'Crear imagen'}
             </button>
-          </section>
-        </div>
-      )}
+          </motion.section>
+        </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Hidden file inputs */}
       <input
@@ -560,16 +680,8 @@ export function InputBar() {
         accept="image/png,image/jpeg,image/webp,image/gif"
         onChange={e => { if (e.target.files) processFiles(e.target.files); e.target.value = ''; }}
       />
-      <input
-        ref={cameraInputRef}
-        type="file"
-        hidden
-        accept="image/png,image/jpeg,image/webp"
-        capture="environment"
-        onChange={e => { if (e.target.files) processFiles(e.target.files); e.target.value = ''; }}
-      />
       <VoiceMode
-        onAskVision={isVisionActive ? askAboutVision : undefined}
+        onAskVision={visionStatus.cameraActive ? askAboutVision : undefined}
         onStatusChange={setVoiceStatus}
       />
       <AnimatePresence>
@@ -578,6 +690,7 @@ export function InputBar() {
             autoStart
             onAskReady={registerVisionQuestionHandler}
             onStatusChange={setVisionStatus}
+            onClose={toggleVisionMode}
           />
         )}
       </AnimatePresence>
@@ -585,18 +698,23 @@ export function InputBar() {
   );
 }
 
-function ToolBtn({ icon, label, onClick, active }: {
-  icon: React.ReactNode; label: string; onClick: () => void; active?: boolean;
+function ToolBtn({ icon, label, onClick, active, highlight }: {
+  icon: React.ReactNode; label: string; onClick: () => void; active?: boolean; highlight?: 'agent';
 }) {
   return (
     <button
       type="button"
       title={label}
       aria-label={label}
+      aria-pressed={active}
       onClick={onClick}
       className={cn(
-        'shrink-0 rounded-lg p-1.5 transition-colors text-sm sm:p-2',
-        active ? 'bg-red-500/20 text-red-400' : 'text-[#B3B3B3] hover:text-white hover:bg-white/5'
+        'pressable-sm shrink-0 rounded-lg p-1.5 text-sm transition-colors sm:p-2',
+        active
+          ? highlight === 'agent'
+            ? 'bg-cyan-400/15 text-cyan-200 ring-1 ring-cyan-300/30'
+            : 'bg-red-500/20 text-red-400'
+          : 'text-[#B3B3B3] hover:bg-white/5 hover:text-white'
       )}
     >
       {icon}
@@ -610,11 +728,11 @@ function ToolMenuBtn({ icon, label, onClick }: {
   return (
     <button
       type="button"
-      onClick={(event) => {
-        event.currentTarget.closest('details')?.removeAttribute('open');
+      role="menuitem"
+      onClick={() => {
         onClick();
       }}
-      className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs text-[#B3B3B3] transition-colors hover:bg-white/5 hover:text-white"
+      className="flex w-full items-center gap-2 whitespace-nowrap rounded-lg px-3 py-2 text-left text-xs text-[#B3B3B3] transition-colors hover:bg-white/5 hover:text-white"
     >
       {icon}
       {label}

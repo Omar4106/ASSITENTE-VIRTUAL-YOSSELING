@@ -41,7 +41,7 @@ export function isAffirmation(text: string): boolean {
 
 // ── Device optimization intent ─────────────────────────────────────────────
 
-const OPTIMIZATION_PATTERN = /(?:mi\s+(?:pc|computadora|laptop|notebook|celular|m[oó]vil|tel[eé]fono|equipo|dispositivo|android|windows)).*?(?:lento|lenta|trabado|trabada|len)?|(?:lento|lenta|trabado|trabada|colgado|colgada|optimi[sz]ar|limpiar|acelerar|liberar\s+(?:memoria|espacio)|borrar\s+(?:cach[eé]|temp)|sin\s+espacio|poco\s+espacio|rendimiento|agilizar|velocidad\s+(?:de\s+)?(?:respuesta|t[aá]ctil))|(?:optimi[sz]a|acelera|limpia)\s+(?:mi\s+)?(?:pc|celular|m[oó]vil|tel[eé]fono|equipo|dispositivo|android|windows|laptop)/i;
+const OPTIMIZATION_PATTERN = /(?:mi\s+(?:pc|computadora|laptop|notebook|celular|m[oó]vil|tel[eé]fono|equipo|dispositivo|android|windows)).*?(?:lento|lenta|trabado|trabada|len)?|(?:lento|lenta|trabado|trabada|colgado|colgada|optimi[sz]ar|optimizador(?:a)?|optimizaci[oó]n|limpiar|acelerar|liberar\s+(?:memoria|espacio)|borrar\s+(?:cach[eé]|temp)|sin\s+espacio|poco\s+espacio|rendimiento|agilizar|velocidad\s+(?:de\s+)?(?:respuesta|t[aá]ctil))|(?:optimi[sz]a|acelera|limpia)\s+(?:mi\s+)?(?:pc|celular|m[oó]vil|tel[eé]fono|equipo|dispositivo|android|windows|laptop)/i;
 
 export function isOptimizationRequest(text: string): boolean {
   return OPTIMIZATION_PATTERN.test(text.trim());

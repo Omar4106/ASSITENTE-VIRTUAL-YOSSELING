@@ -1,6 +1,12 @@
 export interface ExtractResult {
   directUrl: string;
   filename: string;
+  /** Tipo MIME real del archivo extraído, si se conoce. */
+  mimeType?: string;
+  /** Extensión real del archivo (mp4, m4a, webm, mp3...). */
+  extension?: string;
+  /** Aviso opcional en español cuando el formato solicitado no existe de forma nativa. */
+  note?: string;
 }
 
 export type MediaFormat = 'mp4' | 'mp3';

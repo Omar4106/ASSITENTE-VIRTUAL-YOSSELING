@@ -1,5 +1,6 @@
 'use client';
 
+import { localKey } from './local-profile';
 import { openDB, type IDBPDatabase } from 'idb';
 import type { Chat, MemoryItem, AppSettings, WorkspaceFile } from '@/types';
 
@@ -13,7 +14,7 @@ function getDB() {
     return Promise.reject(new Error('IndexedDB is unavailable in this environment'));
   }
   if (!dbPromise) {
-    dbPromise = openDB(DB_NAME, DB_VERSION, {
+    dbPromise = openDB(localKey(DB_NAME), DB_VERSION, {
       upgrade(db, oldVersion, _newVersion, transaction) {
         if (oldVersion < 1) {
           if (!db.objectStoreNames.contains('chats')) {
@@ -50,7 +51,7 @@ function getDB() {
 
 // ── Chats ──────────────────────────────────────────────────
 export async function saveChat(chat: Chat) {
-  (await getDB()).put('chats', chat);
+  await (await getDB()).put('chats', chat);
 }
 export async function getAllChats(): Promise<Chat[]> {
   try {
@@ -65,15 +66,15 @@ export async function getAllChats(): Promise<Chat[]> {
   }
 }
 export async function deleteChat(id: string) {
-  (await getDB()).delete('chats', id);
+  await (await getDB()).delete('chats', id);
 }
 export async function clearAllChats() {
-  (await getDB()).clear('chats');
+  await (await getDB()).clear('chats');
 }
 
 // ── Memory ─────────────────────────────────────────────────
 export async function saveMemoryItem(item: MemoryItem) {
-  (await getDB()).put('memory', item);
+  await (await getDB()).put('memory', item);
 }
 export async function getAllMemory(): Promise<MemoryItem[]> {
   try {
@@ -88,10 +89,10 @@ export async function getAllMemory(): Promise<MemoryItem[]> {
   }
 }
 export async function deleteMemoryItem(id: string) {
-  (await getDB()).delete('memory', id);
+  await (await getDB()).delete('memory', id);
 }
 export async function clearAllMemory() {
-  (await getDB()).clear('memory');
+  await (await getDB()).clear('memory');
 }
 
 // ── Workspace ──────────────────────────────────────────────
@@ -129,6 +130,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   memoryEnabled: true,
   memoryAutoSave: true,
   personality: 'amigable',
+  systemPrompt: '',
+  illustrationsEnabled: true,
   adaptiveProfile: {
     tonePreference: null,
     frequentTopics: [],
@@ -144,7 +147,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
 export function loadSettings(): AppSettings {
   if (typeof window === 'undefined') return DEFAULT_SETTINGS;
   try {
-    const raw = localStorage.getItem('yosseling-settings');
+    const raw = localStorage.getItem(localKey('yosseling-settings'));
     if (!raw) return DEFAULT_SETTINGS;
     return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
   } catch { return DEFAULT_SETTINGS; }
@@ -153,7 +156,7 @@ export function loadSettings(): AppSettings {
 export function saveSettings(settings: AppSettings) {
   if (typeof window === 'undefined') return;
   try {
-    localStorage.setItem('yosseling-settings', JSON.stringify(settings));
+    localStorage.setItem(localKey('yosseling-settings'), JSON.stringify(settings));
   } catch {
     // Storage can be blocked in restricted WebViews; keep the in-memory settings usable.
   }

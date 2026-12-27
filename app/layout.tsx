@@ -1,21 +1,10 @@
 import './globals.css';
 import type { Metadata } from 'next';
-import dynamic from 'next/dynamic';
+import CapacitorAuthListener from '@/components/auth/CapacitorAuthListener';
+import AuthSessionSync from '@/components/auth/AuthSessionSync';
+import ServiceWorkerRegistration from '@/components/pwa/ServiceWorkerRegistration';
 
-const CapacitorAuthListener = dynamic(
-  () => import('@/components/auth/CapacitorAuthListener'),
-  { ssr: false }
-);
-
-const ServiceWorkerRegistration = dynamic(
-  () => import('@/components/pwa/ServiceWorkerRegistration'),
-  { ssr: false }
-);
-
-const AuthSessionSync = dynamic(
-  () => import('@/components/auth/AuthSessionSync'),
-  { ssr: false }
-);
+export const viewport = { width: 'device-width', initialScale: 1, viewportFit: 'cover' };
 
 export const metadata: Metadata = {
   metadataBase: new URL('https://asistente-virtual-yosseling.vercel.app'),
@@ -48,10 +37,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="es" className="dark" suppressHydrationWarning>
       <body className="font-sans dark" suppressHydrationWarning>
-        <AuthSessionSync />
         <CapacitorAuthListener />
         <ServiceWorkerRegistration />
-        {children}
+        <AuthSessionSync>{children}</AuthSessionSync>
       </body>
     </html>
   );

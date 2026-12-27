@@ -32,18 +32,24 @@ import {
   X,
 } from 'lucide-react';
 import { useAppStore } from '@/lib/store';
+import { preparePrivateSpace } from '@/lib/supabase/guest';
 import { createClient as createSupabaseClient } from '@/lib/supabase/client';
 import { cn } from '@/lib/utils';
-import { translate } from '@/lib/i18n';
 import { FileExplorer } from '@/components/workspace/FileExplorer';
 import { CodeEditor } from '@/components/workspace/CodeEditor';
 import { WebContainerRunner } from '@/components/workspace/WebContainerRunner';
+import { SlideDeckPreview, SpreadsheetPreview, parseSlideDeck, parseSpreadsheet } from '@/components/workspace/ArtifactPreview';
+import { extractReadableTitle, projectKeyFromPath, uniqueArtifactPath } from '@/lib/artifacts';
+import { fillTemplate, OFFICE_STARTERS, templateFields } from '@/lib/artifact-templates';
+import { parseMarkdownBlocks } from '@/lib/artifact-markdown';
+import { makeDocx } from '@/lib/artifact-docx';
+import { buildPresentation } from '@/lib/artifact-presentation';
 import type { WorkspaceFile, WorkspaceLanguage } from '@/types';
 
 const TAB_ITEMS = [
-  { key: 'preview', label: 'Preview' },
-  { key: 'code', label: 'Code / Edit' },
-  { key: 'exports', label: 'Exports' },
+  { key: 'preview', label: 'Vista previa' },
+  { key: 'code', label: 'Código' },
+  { key: 'exports', label: 'Exportar' },
 ] as const;
 
 const PREVIEW_STYLES = [
@@ -54,6 +60,7 @@ const PREVIEW_STYLES = [
 ] as const;
 
 const QUICK_STARTERS = [
+  ...OFFICE_STARTERS,
   {
     id: 'article',
     name: 'Redactar artículo científico',
@@ -162,84 +169,11 @@ function escapeHtml(value: string) {
     .replace(/'/g, '&#039;');
 }
 
-function markdownTableRows(content: string): string[][] {
-  const rows = content.split(/\r?\n/).filter((line) => line.includes('|'));
-  return rows
-    .filter((line) => !/^\s*\|?[\s:|-]+\|?\s*$/.test(line))
-    .map((line) => line.trim().replace(/^\||\|$/g, '').split('|').map((cell) => cell.trim()));
-}
-
-function bytesToBase64(bytes: Uint8Array) {
-  let binary = '';
-  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-    const chunk = bytes.subarray(offset, Math.min(offset + 0x8000, bytes.length));
-    for (let index = 0; index < chunk.length; index++) binary += String.fromCharCode(chunk[index]);
-  }
-  return btoa(binary);
-}
-
-function resolveWorkspaceAssetPath(sourcePath: string, assetPath: string) {
-  if (/^(?:[a-z]+:|\/\/|data:|#)/i.test(assetPath)) return undefined;
-  const directory = sourcePath.includes('/') ? sourcePath.slice(0, sourcePath.lastIndexOf('/') + 1) : '';
-  const segments: string[] = [];
-  for (const segment of `${directory}${assetPath}`.replace(/\\/g, '/').split('/')) {
-    if (!segment || segment === '.') continue;
-    if (segment === '..') segments.pop();
-    else segments.push(segment);
-  }
-  return segments.join('/');
-}
-
-function buildPublicWebBundle(entryFile: WorkspaceFile, files: WorkspaceFile[]) {
-  const normalizePath = (path: string) => path.replace(/\\/g, '/');
-  const entryPath = normalizePath(entryFile.path);
-  const styles = files
-    .filter((file) => /\.css$/i.test(file.path))
-    .map((file) => file.content.replace(/<\/style/gi, '<\\/style'))
-    .filter(Boolean);
-  const html = entryFile.content.replace(/<link\b([^>]*?)href=(["'])([^"']+\.css(?:\?[^"']*)?)\2([^>]*)>/gi, (tag, _before: string, _quote: string, href: string) => {
-    const assetPath = resolveWorkspaceAssetPath(entryPath, href.split('?')[0]);
-    return files.some((file) => normalizePath(file.path) === assetPath) ? '' : tag;
-  });
-  let bundled = html;
-  if (styles.length) {
-    const styleTag = `<style>${styles.join('\n')}</style>`;
-    bundled = /<\/head>/i.test(bundled)
-      ? bundled.replace(/<\/head>/i, `${styleTag}\n</head>`)
-      : `${styleTag}\n${bundled}`;
-  }
-
-  const bundledScripts = new Set<string>();
-  const scripts: string[] = [];
-  bundled = bundled.replace(/<script\b([^>]*?)src=(["'])([^"']+)\2([^>]*)>\s*<\/script\s*>/gi, (tag, before: string, _quote: string, src: string, after: string) => {
-    const assetPath = resolveWorkspaceAssetPath(entryPath, src);
-    const asset = files.find((file) => normalizePath(file.path) === assetPath);
-    if (!asset || !/\.(?:m?js|cjs)$/i.test(asset.path)) return tag;
-    if (/\btype=["']module["']/i.test(`${before} ${after}`) && /\bimport\s+(?:[\w*{]|["'])/.test(asset.content)) {
-      throw new Error(`El script ${asset.path} usa imports que este publicador estático no puede empaquetar.`);
-    }
-    bundledScripts.add(asset.id);
-    scripts.push(asset.content);
-    return '';
-  });
-
-  const remainingScripts = files.filter((file) => (
-    /\.(?:m?js|cjs)$/i.test(file.path)
-    && !bundledScripts.has(file.id)
-    && (file.path.split('/').pop()?.toLowerCase() === 'script.js' || files.filter((candidate) => /\.(?:m?js|cjs)$/i.test(candidate.path)).length === 1)
-  ));
-  if (remainingScripts.length) {
-    const sources = remainingScripts.map((file) => {
-      if (/\bimport\s+(?:[\w*{]|["'])/.test(file.content)) {
-        throw new Error(`El script ${file.path} contiene imports y no se puede publicar como página estática.`);
-      }
-      return file.content;
-    });
-    scripts.push(...sources);
-  }
-  const scriptTags = scripts.map((script) => `<script>${script.replace(/<\/script/gi, '<\\/script')}</script>`).join('\n');
-  if (scriptTags) bundled = /<\/body>/i.test(bundled) ? bundled.replace(/<\/body>/i, `${scriptTags}\n</body>`) : `${bundled}\n${scriptTags}`;
-  return bundled;
+/** Devuelve el nombre base del artefacto (sin carpeta ni extensión) para las exportaciones. */
+function artifactBaseName(path: string, fallback = 'yosseling-artifact') {
+  const fileName = path.replace(/\\/g, '/').split('/').pop() ?? '';
+  const base = fileName.replace(/\.[^/.]+$/, '').trim();
+  return base || fallback;
 }
 
 function sanitizeArtifactText(raw: string) {
@@ -254,8 +188,6 @@ function sanitizeArtifactText(raw: string) {
   cleaned = cleaned.replace(/\{\s*"tool"\s*:[\s\S]*?\}/gi, '');
   cleaned = cleaned.replace(/\{\s*\w+\s*:\s*\{[\s\S]*?\}\s*\}/gi, '');
   cleaned = cleaned.replace(/(?:^|\s)(?:\/|\\)(?:Users|home|workspace|testbed|tmp|var|opt|root|private|mnt|Applications|Program Files)[^\s\n\r)\]]+/gi, ' ');
-  cleaned = cleaned.replace(/(?:^|\s)(?:\/|\\)[A-Za-z0-9._\-/]+(?:\.[A-Za-z0-9]+)?/g, ' ');
-  cleaned = cleaned.replace(/(?:\b(?:function|tool|path|filename|file)\s*[:=]\s*(?:\/|\\)[^\n\r]+)/gi, ' ');
   cleaned = cleaned.replace(/```[\s\S]*?```/g, (match) => match.replace(/<[^>]+>/g, ''));
   cleaned = cleaned.replace(/\n{3,}/g, '\n\n');
   cleaned = cleaned.replace(/^\s+|\s+$/g, '');
@@ -473,6 +405,18 @@ function markdownToHtml(md: string, mode: string) {
     }
 
     const lines = block.split('\n');
+    if (lines.length > 1 && lines[0].includes('|')) {
+      const parsed = parseMarkdownBlocks(block);
+      const table = parsed[0];
+      if (parsed.length === 1 && table?.type === 'table') {
+        const rows = table.rows.map((cells, index) => {
+          const cell = index === 0 ? 'th' : 'td';
+          return '<tr>' + cells.map((value) => '<' + cell + '>' + renderInlineMarkdown(value) + '</' + cell + '>').join('') + '</tr>';
+        });
+        return '<div class="table-scroll"><table>' + rows.join('') + '</table></div>';
+      }
+    }
+
     if (lines.every((line) => /^#{1,6}\s+/.test(line))) {
       return lines.map((line) => `<h2>${renderInlineMarkdown(line.replace(/^#{1,6}\s+/, ''))}</h2>`).join('');
     }
@@ -489,7 +433,12 @@ function markdownToHtml(md: string, mode: string) {
     <html>
       <head>
         <style>
-          body { margin: 0; padding: 32px; background: ${palette.background}; color: ${palette.text}; font-family: ${palette.font}; line-height: 1.7; }
+          * { box-sizing: border-box; }
+          .table-scroll { max-width: 100%; overflow-x: auto; margin: 1em 0; }
+          table { width: 100%; border-collapse: collapse; text-align: left; font: inherit; }
+          th, td { min-width: 8ch; padding: 8px; border: 1px solid #8886; }
+          th { background: #8b5cf61c; }
+          body { margin: 0; padding: clamp(12px, 4vw, 32px); overflow-wrap: anywhere; background: ${palette.background}; color: ${palette.text}; font-family: ${palette.font}; line-height: 1.7; }
           div.preview-shell { max-width: 980px; margin: 0 auto; border-left: 4px solid ${palette.accent}; padding-left: 24px; }
           h1, h2, h3 { color: ${palette.accent}; margin: 0.6em 0 0.35em; line-height: 1.2; }
           p { margin: 0 0 1em; }
@@ -548,6 +497,126 @@ function createConsoleDebugScript() {
   `;
 }
 
+/** Omite en la vista previa los scripts inline con errores de sintaxis para no romper la consola. */
+function removeBrokenInlineScripts(html: string): string {
+  if (typeof DOMParser === 'undefined' || !/<script\b/i.test(html)) return html;
+  try {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const scripts = Array.from(doc.querySelectorAll('script'));
+    let removed = 0;
+    for (const script of scripts) {
+      if (script.getAttribute('src')) continue;
+      const type = (script.getAttribute('type') ?? '').toLowerCase();
+      if (type && type !== 'text/javascript' && type !== 'application/javascript') continue;
+      const code = script.textContent ?? '';
+      if (!code.trim()) continue;
+      try {
+        // Solo compila; no ejecuta nada.
+        new Function(code);
+      } catch (error) {
+        if (error instanceof SyntaxError) {
+          script.remove();
+          removed += 1;
+        }
+      }
+    }
+    if (!removed) return html;
+    return `<!DOCTYPE html>\n${doc.documentElement.outerHTML}`;
+  } catch {
+    return html;
+  }
+}
+
+function findWorkspaceAsset(reference: string, entryPath: string, files: WorkspaceFile[]) {
+  if (/^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(reference)) return null;
+
+  let pathname = reference.split(/[?#]/, 1)[0].replace(/\\/g, '/');
+  try {
+    pathname = decodeURIComponent(pathname);
+  } catch {
+    return null;
+  }
+
+  const segments = pathname.startsWith('/')
+    ? []
+    : entryPath.replace(/\\/g, '/').split('/').slice(0, -1);
+  for (const segment of pathname.split('/')) {
+    if (!segment || segment === '.') continue;
+    if (segment === '..') segments.pop();
+    else segments.push(segment);
+  }
+
+  const normalizedPath = segments.join('/');
+  const normalizedFiles = files.map((file) => ({
+    file,
+    path: file.path.replace(/\\/g, '/').replace(/^\/+/, ''),
+  }));
+  const exactMatch = normalizedFiles.find((entry) => entry.path === normalizedPath);
+  if (exactMatch) return exactMatch.file;
+
+  const basename = normalizedPath.split('/').pop();
+  const basenameMatches = normalizedFiles.filter((entry) => entry.path.split('/').pop() === basename);
+  return basenameMatches.length === 1 ? basenameMatches[0].file : null;
+}
+
+function injectIntoHead(html: string, markup: string) {
+  if (/<\/head\s*>/i.test(html)) return html.replace(/<\/head\s*>/i, `${markup}</head>`);
+  if (/<head\b[^>]*>/i.test(html)) return html.replace(/<head\b[^>]*>/i, (head) => `${head}${markup}`);
+  if (/<html\b[^>]*>/i.test(html)) return html.replace(/<html\b[^>]*>/i, (tag) => `${tag}<head>${markup}</head>`);
+  return `<head>${markup}</head>${html}`;
+}
+
+function injectBeforeBodyEnd(html: string, markup: string) {
+  if (/<\/body\s*>/i.test(html)) return html.replace(/<\/body\s*>/i, `${markup}</body>`);
+  if (/<\/html\s*>/i.test(html)) return html.replace(/<\/html\s*>/i, `${markup}</html>`);
+  return `${html}${markup}`;
+}
+
+function inlineWorkspaceAssets(html: string, entryPath: string, files: WorkspaceFile[]) {
+  const usedStyles = new Set<string>();
+  const usedScripts = new Set<string>();
+  const hasScriptElement = /<script\b/i.test(html);
+  let preview = html.replace(/<link\b[^>]*>/gi, (tag) => {
+    if (!/\brel\s*=\s*(["'])?stylesheet\1?(?:\s|\/?>)/i.test(tag)) return tag;
+    const href = tag.match(/\bhref\s*=\s*(["'])(.*?)\1/i)?.[2];
+    if (!href) return tag;
+    const stylesheet = findWorkspaceAsset(href, entryPath, files);
+    if (!stylesheet || !/\.css$/i.test(stylesheet.path)) return tag;
+
+    usedStyles.add(stylesheet.path);
+    const media = tag.match(/\bmedia\s*=\s*(["'])(.*?)\1/i)?.[2];
+    return `<style${media ? ` media="${escapeHtml(media)}"` : ''}>${stylesheet.content.replace(/<\/style/gi, '<\\/style')}</style>`;
+  });
+
+  preview = preview.replace(/<script\b([^>]*?)\bsrc\s*=\s*(["'])(.*?)\2([^>]*)>\s*<\/script\s*>/gi, (tag, before, _quote, src, after) => {
+    const script = findWorkspaceAsset(src, entryPath, files);
+    if (!script || !/\.(?:m?js|cjs)$/i.test(script.path)) return tag;
+    if (/\btype\s*=\s*(["'])module\1/i.test(`${before} ${after}`) && /\b(?:import|export)\b/.test(script.content)) return tag;
+
+    usedScripts.add(script.path);
+    const attributes = `${before} ${after}`.replace(/\s(?:src|integrity|crossorigin|async|defer)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?/gi, '');
+    return `<script${attributes}>${script.content.replace(/<\/script/gi, '<\\/script')}</script>`;
+  });
+
+  const additionalStyles = files
+    .filter((file) => /\.css$/i.test(file.path) && !usedStyles.has(file.path))
+    .map((file) => `<style>${file.content.replace(/<\/style/gi, '<\\/style')}</style>`)
+    .join('\n');
+  if (additionalStyles) preview = injectIntoHead(preview, additionalStyles);
+
+  if (!usedScripts.size && !hasScriptElement) {
+    const fallbackScript = ['script', 'main', 'app']
+      .map((name) => files.find((file) => new RegExp(`(?:^|/)${name}\\.m?js$`, 'i').test(file.path.replace(/\\/g, '/'))))
+      .find(Boolean);
+    if (fallbackScript) {
+      const script = `<script>${fallbackScript.content.replace(/<\/script/gi, '<\\/script')}</script>`;
+      preview = injectBeforeBodyEnd(preview, script);
+    }
+  }
+
+  return preview;
+}
+
 function toMarkdownTable(rows: unknown[][]) {
   if (!rows.length) return '## Datos importados\n\nSin contenido.';
   const normalized = rows
@@ -569,6 +638,7 @@ function toMarkdownTable(rows: unknown[][]) {
 }
 
 async function parseImportedFile(file: File): Promise<WorkspaceArtifact> {
+  if (file.size > 16 * 1024 * 1024) throw new Error('El límite por archivo es de 16 MB.');
   const fileName = file.name || 'documento-importado';
   const lowerName = fileName.toLowerCase();
   const now = Date.now();
@@ -616,18 +686,34 @@ async function parseImportedFile(file: File): Promise<WorkspaceArtifact> {
   if (lowerName.endsWith('.pptx')) {
     const zip = await JSZip.loadAsync(await file.arrayBuffer());
     const slideEntries = Object.keys(zip.files)
-      .filter((entry) => entry.startsWith('ppt/slides/') && entry.endsWith('.xml'))
-      .sort();
+      .filter((entry) => /^ppt\/slides\/slide\d+\.xml$/.test(entry))
+      .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+    if (slideEntries.length > 120) throw new Error('Importa un máximo de 120 diapositivas a la vez.');
 
     const textBlocks: string[] = [];
     for (const entry of slideEntries) {
       const xml = await zip.file(entry)?.async('string');
       if (!xml) continue;
-      const slideText = Array.from(xml.matchAll(/<a:t(?:\s[^>]*)?>([\s\S]*?)<\/a:t>/g))
-        .map((match) => match[1].replace(/<[^>]+>/g, '').trim())
-        .filter(Boolean)
-        .join(' ');
-      if (slideText) textBlocks.push(slideText);
+      const doc = new DOMParser().parseFromString(xml, 'application/xml');
+      const text = Array.from(doc.getElementsByTagNameNS('*', 'p'))
+        .map((node) => Array.from(node.getElementsByTagNameNS('*', 't'), (run) => run.textContent).join('').trim())
+        .filter(Boolean);
+      const ownDeck = text.includes('Yosseling') && text.some((line) => /^\d+ \/ \d+$/.test(line));
+      const lines = ownDeck
+        ? text.slice(1, -2).filter((line) => !/^\d{2}$/.test(line))
+        : text;
+      const heading = lines.shift() || 'Diapositiva ' + (textBlocks.length + 1);
+      const notesXml = await zip.file(entry.replace('slides/slide', 'notesSlides/notesSlide'))?.async('string');
+      if (notesXml) {
+        const notes = new DOMParser().parseFromString(notesXml, 'application/xml');
+        for (const shape of Array.from(notes.getElementsByTagNameNS('*', 'sp'))) {
+          if (shape.getElementsByTagNameNS('*', 'ph')[0]?.getAttribute('type') !== 'body') continue;
+          for (const run of Array.from(shape.getElementsByTagNameNS('*', 't'))) {
+            if (run.textContent?.trim()) lines.push('> Notas: ' + run.textContent.trim());
+          }
+        }
+      }
+      textBlocks.push(['# ' + heading, ...lines].join('\n'));
     }
 
     return {
@@ -666,13 +752,30 @@ async function parseImportedFile(file: File): Promise<WorkspaceArtifact> {
   return {
     id: `import-text-${now}`,
     name: fileName,
-    type: 'document',
+    type: lowerName.endsWith('.html') ? 'web' : 'document',
     content: text || `# Documento importado\n\n${fileName}`,
     language: lowerName.endsWith('.html') ? 'html' : 'markdown',
     path: fileName,
     createdAt: now,
     updatedAt: now,
   };
+}
+
+type CanvasTemplate = Pick<WorkspaceArtifact, 'name' | 'path' | 'type' | 'content' | 'language'>;
+
+function createTemplateCopy(template: CanvasTemplate, existing: WorkspaceFile[]): WorkspaceArtifact {
+  const now = Date.now();
+  return {
+    ...template,
+    id: typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : 'template-' + now,
+    path: uniqueArtifactPath(template.path, existing.map((file) => file.path)),
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+function editedArtifact(artifact: WorkspaceArtifact, content: string): WorkspaceArtifact {
+  return { ...artifact, content, updatedAt: Date.now() };
 }
 
 export function WorkspaceCanvas({
@@ -695,8 +798,6 @@ export function WorkspaceCanvas({
   onCloseWorkspace?: () => void;
 }) {
   const {
-    settings,
-    updateSettings,
     workspaceFiles,
     activeWorkspaceFile,
     workspacePanelTab,
@@ -705,12 +806,11 @@ export function WorkspaceCanvas({
     setActiveWorkspaceFile,
     setIsWorkspaceOpen,
   } = useAppStore();
-  const language = settings.language;
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const previewFrame = useRef<HTMLIFrameElement | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const collaborationDocRef = useRef<Y.Doc | null>(null);
-  const generatedOfficeRef = useRef(new Set<string>());
   const selectedWorkspaceFile = workspaceFiles.find((file) => file.id === activeWorkspaceFile) ?? workspaceFiles[0];
   const defaultArtifact = useMemo<WorkspaceArtifact | null>(() => currentArtifact ?? (selectedWorkspaceFile ? {
     id: selectedWorkspaceFile.id,
@@ -728,10 +828,16 @@ export function WorkspaceCanvas({
   const collaborationUserId = collaboration?.user.id;
   const collaborationUserName = collaboration?.user.name;
 
-  const [versions, setVersions] = useState<WorkspaceArtifact[]>([]);
-  const [versionIndex, setVersionIndex] = useState(0);
+  // Solo se conserva el historial de la pestaña activa. Nunca se arrastran versiones entre proyectos.
+  const [history, setHistory] = useState<{ versions: WorkspaceArtifact[]; index: number }>({ versions: [], index: 0 });
+  const previous = history.versions[history.index];
+  if (defaultArtifact?.id !== previous?.id || defaultArtifact?.content !== previous?.content) {
+    const versions = !defaultArtifact ? [] : previous?.id === defaultArtifact.id
+      ? [...history.versions.slice(0, history.index + 1), defaultArtifact].slice(-8)
+      : [defaultArtifact];
+    setHistory({ versions, index: Math.max(0, versions.length - 1) });
+  }
   const [copied, setCopied] = useState(false);
-  const [exportStatus, setExportStatus] = useState('');
   const [drawerOpen, setDrawerOpen] = useState(true);
   const [previewStyle, setPreviewStyle] = useState<'academic' | 'serif' | 'neon' | 'executive'>('academic');
   const [consoleLogs, setConsoleLogs] = useState<Array<{ id: number; level: 'log' | 'error'; message: string }>>([]);
@@ -748,145 +854,14 @@ export function WorkspaceCanvas({
   const [collaborationStatus, setCollaborationStatus] = useState('');
   const [collaboratorCount, setCollaboratorCount] = useState(1);
   const [previewReloadKey, setPreviewReloadKey] = useState(0);
-
-  useEffect(() => {
-    const officeFiles = workspaceFiles.filter((file) => (
-      !file.binaryData
-      && !generatedOfficeRef.current.has(file.id)
-      && ((file.path.toLowerCase().endsWith('.docx') && file.language === 'docx')
-        || (file.path.toLowerCase().endsWith('.xlsx') && file.language === 'xlsx')
-        || (file.path.toLowerCase().endsWith('.pptx') && file.language === 'pptx'))
-    ));
-
-    officeFiles.forEach((file) => {
-      generatedOfficeRef.current.add(file.id);
-      void (async () => {
-        try {
-          let bytes: Uint8Array;
-          let mimeType: string;
-          if (file.language === 'docx') {
-            const { Document, HeadingLevel, Packer, Paragraph, TextRun } = await import('docx');
-            const children = file.content.split(/\r?\n/).flatMap((rawLine) => {
-              const line = rawLine.trim();
-              if (!line) return [new Paragraph({ text: '' })];
-              const heading = line.match(/^(#{1,6})\s+(.+)$/);
-              if (heading) {
-                const level = heading[1].length === 1 ? HeadingLevel.HEADING_1
-                  : heading[1].length === 2 ? HeadingLevel.HEADING_2
-                    : HeadingLevel.HEADING_3;
-                return [new Paragraph({ text: heading[2], heading: level })];
-              }
-              const bullet = line.match(/^\s*[-*]\s+(.+)$/);
-              if (bullet) return [new Paragraph({ text: bullet[1], bullet: { level: 0 } })];
-              const numbered = line.match(/^\s*\d+[.)]\s+(.+)$/);
-              if (numbered) return [new Paragraph({ children: [new TextRun(`${numbered[0].trim()} `), new TextRun(numbered[1])] })];
-              return [new Paragraph({ text: line.replace(/\*\*(.+?)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1') })];
-            });
-            const blob = await Packer.toBlob(new Document({ sections: [{ children }] }));
-            bytes = new Uint8Array(await blob.arrayBuffer());
-            mimeType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-          } else if (file.language === 'xlsx') {
-            const ExcelJSModule = await import('exceljs');
-            const ExcelJS = ExcelJSModule.default ?? ExcelJSModule;
-            const workbook = new ExcelJS.Workbook();
-            const worksheet = workbook.addWorksheet('Datos');
-            let rows: Array<Array<string | number | boolean>> = [];
-            try {
-              const data: unknown = JSON.parse(file.content);
-              if (Array.isArray(data) && data.length && data.every((row) => row && typeof row === 'object' && !Array.isArray(row))) {
-                const records = data as Array<Record<string, unknown>>;
-                const columns = Array.from(new Set(records.flatMap((record) => Object.keys(record))));
-                rows = [columns, ...records.map((record) => columns.map((column) => {
-                  const value = record[column];
-                  return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' ? value : String(value ?? '');
-                }))];
-              } else if (Array.isArray(data)) {
-                rows = data.map((row) => (Array.isArray(row) ? row : [row]).map((value) => (
-                  typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' ? value : String(value ?? '')
-                )));
-              }
-            } catch {
-              rows = markdownTableRows(file.content);
-            }
-            if (!rows.length) rows = [['Contenido'], ...file.content.split(/\r?\n/).filter(Boolean).map((line) => [line])];
-            worksheet.addRows(rows);
-            const header = worksheet.getRow(1);
-            header.font = { bold: true, color: { argb: 'FFFFFFFF' } };
-            header.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF6D28D9' } };
-            worksheet.views = [{ state: 'frozen', ySplit: 1 }];
-            const buffer = await workbook.xlsx.writeBuffer();
-            bytes = new Uint8Array(buffer);
-            mimeType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-          } else {
-            const PptxGenJSModule = await import('pptxgenjs');
-            const PptxGenJS = PptxGenJSModule.default || PptxGenJSModule;
-            const presentation = new PptxGenJS();
-            presentation.layout = 'LAYOUT_16x9';
-            const sections = file.content.split(/(?=^#{1,2}\s+)/m).filter(Boolean);
-            const contentSections = sections.length ? sections : [file.content];
-            const numbered = contentSections.every((section) => /^#{1,2}\s*(?:(?:slide|diapositiva)\s*)?\d+\b/im.test(section.trim()));
-            if (!numbered) {
-              const slide = presentation.addSlide();
-              slide.addText(file.path.split('/').pop()?.replace(/\.pptx$/i, '') ?? 'Presentación', {
-                x: 0.8, y: 1.8, w: 11, h: 1, fontSize: 30, bold: true, color: 'FFFFFF',
-              });
-            }
-            contentSections.forEach((section) => {
-              const lines = section.split('\n').filter(Boolean);
-              const heading = lines.find((line) => /^#{1,2}\s+/.test(line))?.replace(/^#+\s*/, '') ?? 'Diapositiva';
-              const body = lines.filter((line) => !/^#{1,2}\s+/.test(line)).map((line) => line.replace(/^\s*[-*]\s*/, ''));
-              const slide = presentation.addSlide();
-              slide.background = { color: '090B12' };
-              slide.addText(heading, { x: 0.8, y: 0.6, w: 11, h: 0.8, fontSize: 24, bold: true, color: 'FFFFFF' });
-              if (body.length) slide.addText(body.join('\n'), { x: 0.9, y: 1.7, w: 10.8, h: 4.8, fontSize: 16, color: 'E2E8F0', breakLine: false });
-            });
-            const output = await presentation.write({ outputType: 'arraybuffer' });
-            bytes = output instanceof Uint8Array ? output : new Uint8Array(output as ArrayBuffer);
-            mimeType = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
-          }
-
-          const binaryData = bytesToBase64(bytes);
-          const nextFiles = useAppStore.getState().workspaceFiles.map((entry) => entry.id === file.id
-            ? { ...entry, binaryData, binaryMimeType: mimeType, updatedAt: Date.now() }
-            : entry);
-          setWorkspaceFiles(nextFiles);
-          setExportStatus(language === 'en' ? `${file.path} is ready to download.` : `${file.path} está listo para descargar.`);
-        } catch (error) {
-          generatedOfficeRef.current.delete(file.id);
-          console.error(`[Workspace] Failed to generate ${file.path}:`, error);
-          setExportStatus(error instanceof Error
-            ? language === 'en' ? `Could not generate ${file.path}: ${error.message}` : `No se pudo generar ${file.path}: ${error.message}`
-            : language === 'en' ? `Could not generate ${file.path}.` : `No se pudo generar ${file.path}.`);
-        }
-      })();
-    });
-  }, [language, setWorkspaceFiles, workspaceFiles]);
+  const [exportNotice, setExportNotice] = useState('');
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
 
   useEffect(() => {
     if (typeof window !== 'undefined' && pdfjsLib.GlobalWorkerOptions) {
-      pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+      pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
     }
   }, []);
-
-  useEffect(() => {
-    if (!defaultArtifact) {
-      setVersions([]);
-      setVersionIndex(0);
-      return;
-    }
-
-    setVersions((previous) => {
-      const previousLast = previous[previous.length - 1];
-      if (previousLast && previousLast.id === defaultArtifact.id && previousLast.content === defaultArtifact.content) {
-        setVersionIndex(Math.max(0, previous.length - 1));
-        return previous;
-      }
-
-      const next: WorkspaceArtifact[] = [...previous, defaultArtifact].slice(-8) as WorkspaceArtifact[];
-      setVersionIndex(Math.max(0, next.length - 1));
-      return next;
-    });
-  }, [defaultArtifact]);
 
   useEffect(() => {
     if (!activeWorkspaceFile || !onArtifactChange) return;
@@ -906,11 +881,12 @@ export function WorkspaceCanvas({
 
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
+      if (!previewFrame.current || event.source !== previewFrame.current.contentWindow) return;
       if (event.data?.source !== 'yosseling-canvas-console') return;
       const nextLog: { id: number; level: 'log' | 'error'; message: string } = {
         id: Date.now() + Math.random(),
         level: event.data.level === 'error' ? 'error' : 'log',
-        message: Array.isArray(event.data.args) ? event.data.args.join(' ') : String(event.data.args ?? ''),
+        message: Array.isArray(event.data.args) ? event.data.args.slice(0, 12).filter((arg: unknown) => typeof arg === 'string').join(' ').slice(0, 3000) : '',
       };
       setConsoleLogs((previous) => [...previous.slice(-20), nextLog]);
     };
@@ -937,8 +913,9 @@ export function WorkspaceCanvas({
       });
     } catch (error) {
       console.error('[Workspace collaboration] Failed to load the Yjs state:', error);
-      setCollaborationStatus('No se pudo leer el estado compartido del documento.');
+      queueMicrotask(() => { if (active) setCollaborationStatus('No se pudo leer el estado compartido del documento.'); });
       return () => {
+        active = false;
         doc.destroy();
         collaborationDocRef.current = null;
       };
@@ -997,13 +974,11 @@ export function WorkspaceCanvas({
     const handleTextChange = (_event: Y.YTextEvent, transaction: Y.Transaction) => {
       if (transaction.origin !== 'remote') return;
       const content = text.toString();
-      const updatedArtifact = { ...defaultArtifact, content, updatedAt: Date.now() };
+      const updatedArtifact = editedArtifact(defaultArtifact, content);
       onArtifactChange?.(updatedArtifact);
       setWorkspaceFiles(useAppStore.getState().workspaceFiles.map((file) => file.path === defaultArtifact.path
         ? { ...file, content, isModified: true, updatedAt: updatedArtifact.updatedAt }
         : file));
-      setVersions((previous) => [...previous, updatedArtifact].slice(-8) as WorkspaceArtifact[]);
-      setVersionIndex((previous) => Math.min(previous + 1, 7));
     };
 
     doc.on('update', handleDocUpdate);
@@ -1012,7 +987,7 @@ export function WorkspaceCanvas({
     const connect = async () => {
       const supabase = createSupabaseClient();
       const { data: { user }, error } = await supabase.auth.getUser();
-      if (error || !user) throw new Error('Inicia sesión con Yosseling para coeditar este proyecto.');
+      if (error || !user) throw new Error('No se pudo verificar tu acceso al proyecto. Vuelve a abrir la invitación.');
 
       channel = supabase.channel(`workspace:${collaborationId}`, {
         config: { private: true, presence: { key: user.id } },
@@ -1067,50 +1042,40 @@ export function WorkspaceCanvas({
     setWorkspaceFiles,
   ]);
 
-  const liveArtifact = useMemo(() => {
-    if (!defaultArtifact) return null;
-    if (!versions.length) return defaultArtifact;
-    return versions[Math.min(versionIndex, versions.length - 1)] ?? defaultArtifact;
-  }, [defaultArtifact, versionIndex, versions]);
+  const liveArtifact = defaultArtifact;
+
+  const fields = useMemo(() => liveArtifact?.type === 'document' && liveArtifact.language === 'markdown'
+    ? templateFields(liveArtifact.content)
+    : [], [liveArtifact]);
 
   const previewDoc = useMemo(() => {
     if (!liveArtifact) return '<html><body style="padding:24px;color:#e5e7eb;background:#0a0a0c;">Sin contenido</body></html>';
 
-    const content = sanitizeArtifactText(liveArtifact.content).trim();
-    if (!content) return '<html><body style="padding:24px;color:#e5e7eb;background:#0a0a0c;">Sin contenido</body></html>';
+    const rawContent = liveArtifact.content.trim();
+    if (!rawContent) return '<html><body style="padding:24px;color:#e5e7eb;background:#0a0a0c;">Sin contenido</body></html>';
 
     const lower = liveArtifact.path.toLowerCase();
-    const isWebArtifact = liveArtifact.type === 'web' || lower.endsWith('.html') || /<!doctype html|<html|<body|<div|<section|<main|<script/i.test(content);
+    const rawLower = rawContent.slice(0, 2000).toLowerCase();
+    const isWebArtifact = liveArtifact.type === 'web'
+      || lower.endsWith('.html')
+      || lower.endsWith('.htm')
+      || /<!doctype\s+html|<html\b|<body\b|<script\b|<main\b|<section\b/.test(rawLower);
 
     if (isWebArtifact) {
-      let html = /^<!doctype html|^<html|^<body/i.test(content) ? content : `
+      const content = rawContent;
+      const html = /^<!doctype\s+html|^<html\b|^<body\b/i.test(content) ? content : `
         <html>
           <body style="margin:0;background:#0a0a0c;color:#e5e7eb;font-family:Inter,Segoe UI,sans-serif;padding:24px;">
             ${content}
           </body>
         </html>
       `;
-      const previewScripts: string[] = [];
-      html = html.replace(/<link\b([^>]*?)href=(["'])([^"']+)\2([^>]*)>/gi, (tag, before: string, _quote: string, href: string, after: string) => {
-        const assetPath = resolveWorkspaceAssetPath(liveArtifact.path, href);
-        const asset = workspaceFiles.find((file) => file.path.replace(/\\/g, '/') === assetPath);
-        if (!asset || !/\.css$/i.test(asset.path)) return tag;
-        const css = asset.content.replace(/<\/style/gi, '<\\/style');
-        return `<style${before}${after}>${css}</style>`;
-      });
-      html = html.replace(/<script\b([^>]*?)src=(["'])([^"']+)\2([^>]*)>(?:[\s\S]*?)<\/script\s*>/gi, (tag, before: string, _quote: string, src: string, after: string) => {
-        const assetPath = resolveWorkspaceAssetPath(liveArtifact.path, src);
-        const asset = workspaceFiles.find((file) => file.path.replace(/\\/g, '/') === assetPath);
-        if (!asset || !/\.(?:m?js|cjs)$/i.test(asset.path)) return tag;
-        previewScripts.push(asset.content);
-        return '';
-      });
-      if (previewScripts.length) {
-        const scripts = previewScripts.map((script) => `<script>${script.replace(/<\/script/gi, '<\\/script')}</script>`).join('\n');
-        html = /<\/body>/i.test(html) ? html.replace(/<\/body>/i, `${scripts}\n</body>`) : `${html}\n${scripts}`;
-      }
-      return `${html}${createConsoleDebugScript()}`;
+      const withAssets = inlineWorkspaceAssets(html, liveArtifact.path, workspaceFiles);
+      return injectIntoHead(removeBrokenInlineScripts(withAssets), createConsoleDebugScript());
     }
+
+    const content = sanitizeArtifactText(rawContent).trim();
+    if (!content) return '<html><body style="padding:24px;color:#e5e7eb;background:#0a0a0c;">Sin contenido</body></html>';
 
     if (lower.endsWith('.md') || /^(#\s|[-*]\s|\d+\.\s)/m.test(content) || content.includes('```')) {
       return markdownToHtml(content, previewStyle);
@@ -1125,9 +1090,62 @@ export function WorkspaceCanvas({
     `;
   }, [liveArtifact, previewStyle, workspaceFiles]);
 
+  const activeFileMeta = useMemo(
+    () => (liveArtifact ? workspaceFiles.find((file) => file.path === liveArtifact.path) : undefined),
+    [liveArtifact, workspaceFiles],
+  );
+  const liveProjectKey = liveArtifact ? projectKeyFromPath(liveArtifact.path) : '';
+  const isDeckArtifact = Boolean(liveArtifact && (
+    activeFileMeta?.artifactKind === 'pptx'
+    || liveArtifact.path.toLowerCase().startsWith('presentaciones/')
+    || /\.pptx$/i.test(liveArtifact.path)
+  ));
+  const isSheetArtifact = Boolean(liveArtifact && (
+    activeFileMeta?.artifactKind === 'xlsx'
+    || liveArtifact.path.toLowerCase().startsWith('hojas-calculo/')
+    || /\.xlsx?$/i.test(liveArtifact.path)
+  ));
+  const deckPreview = useMemo(
+    () => (isDeckArtifact && liveArtifact ? parseSlideDeck(liveArtifact.content, liveArtifact.name) : null),
+    [isDeckArtifact, liveArtifact],
+  );
+  const sheetPreview = useMemo(
+    () => (isSheetArtifact && liveArtifact ? parseSpreadsheet(liveArtifact.content) : []),
+    [isSheetArtifact, liveArtifact],
+  );
+  const projectHasRunnableApp = useMemo(() => {
+    if (!liveArtifact) return false;
+    const projectPrefix = liveProjectKey ? `${liveProjectKey}/` : '';
+    return workspaceFiles.some((file) => {
+      const normalized = file.path.replace(/\\/g, '/');
+      if (normalized !== `${projectPrefix}package.json` && normalized !== 'package.json') return false;
+      if (projectPrefix && !normalized.startsWith(projectPrefix)) return false;
+      return workspaceFiles.some((candidate) => {
+        const candidatePath = candidate.path.replace(/\\/g, '/');
+        return candidatePath.startsWith(projectPrefix) && /\.(?:tsx?|jsx?)$/i.test(candidatePath);
+      });
+    });
+  }, [liveArtifact, liveProjectKey, workspaceFiles]);
+
+  const previewSupportsStyles = useMemo(() => {
+    if (!liveArtifact) return false;
+    if (isDeckArtifact || isSheetArtifact) return false;
+    const rawContent = liveArtifact.content.trim();
+    if (!rawContent) return false;
+    const lower = liveArtifact.path.toLowerCase();
+    const rawLower = rawContent.slice(0, 2000).toLowerCase();
+    const isWebArtifact = liveArtifact.type === 'web'
+      || lower.endsWith('.html')
+      || lower.endsWith('.htm')
+      || /<!doctype\s+html|<html\b|<body\b|<script\b|<main\b|<section\b/.test(rawLower);
+    if (isWebArtifact) return false;
+    const content = sanitizeArtifactText(rawContent);
+    return lower.endsWith('.md') || /^(#\s|[-*]\s|\d+\.\s)/m.test(content) || content.includes('```');
+  }, [liveArtifact, isDeckArtifact, isSheetArtifact]);
+
   const updateActiveFile = (nextContent: string) => {
     if (!liveArtifact) return;
-    const updatedArtifact = { ...liveArtifact, content: nextContent, updatedAt: Date.now() };
+    const updatedArtifact = editedArtifact(liveArtifact, nextContent);
     const collaborativeText = collaborationDocRef.current?.getText('content');
     if (collaborativeText) applyTextDiff(collaborativeText, nextContent);
     if (onArtifactChange) onArtifactChange(updatedArtifact);
@@ -1135,10 +1153,6 @@ export function WorkspaceCanvas({
     setWorkspaceFiles(currentFiles.map((file) => file.path === liveArtifact.path
       ? { ...file, content: nextContent, isModified: true, updatedAt: updatedArtifact.updatedAt }
       : file));
-
-    const nextVersions: WorkspaceArtifact[] = [...versions, updatedArtifact].slice(-8) as WorkspaceArtifact[];
-    setVersions(nextVersions);
-    setVersionIndex(nextVersions.length - 1);
   };
 
   const applyImportedArtifact = (artifact: WorkspaceArtifact) => {
@@ -1154,6 +1168,8 @@ export function WorkspaceCanvas({
       content: artifact.content,
       language,
       type: fileType,
+      artifactKind: /^(presentaciones\/)|\.pptx$/i.test(artifact.path) ? 'pptx'
+        : /^(documentos\/)|\.docx$/i.test(artifact.path) ? 'docx' : undefined,
       isModified: true,
       createdAt: artifact.createdAt,
       updatedAt: artifact.updatedAt,
@@ -1165,8 +1181,6 @@ export function WorkspaceCanvas({
     ]);
     setActiveWorkspaceFile(importedFile.id);
     if (onArtifactChange) onArtifactChange(artifact);
-    setVersions([artifact]);
-    setVersionIndex(0);
     setWorkspacePanelTab('preview');
     setIsWorkspaceOpen(true);
   };
@@ -1259,6 +1273,7 @@ export function WorkspaceCanvas({
 
   const handleConnectGithub = async () => {
     try {
+      await preparePrivateSpace();
       const supabase = createSupabaseClient();
       const { data, error } = await supabase.auth.linkIdentity({
         provider: 'github',
@@ -1312,29 +1327,16 @@ export function WorkspaceCanvas({
     setGithubBusy(true);
     setGithubStatus('');
     try {
-      const entryFile = workspaceFiles.find((file) => /(^|\/)index\.html?$/i.test(file.path))
-        ?? workspaceFiles.find((file) => /\.html?$/i.test(file.path));
-      const projectArtifact = entryFile && (
-        liveArtifact.type === 'web' || workspaceFiles.some((file) => /\.html?$/i.test(file.path))
-      )
-        ? {
-          ...liveArtifact,
-          id: entryFile.id,
-          name: liveArtifact.name || entryFile.path.split('/').pop() || 'Yosseling project',
-          type: 'web' as const,
-          path: entryFile.path,
-          content: buildPublicWebBundle(entryFile, workspaceFiles),
-        }
-        : liveArtifact;
+      await preparePrivateSpace();
       const response = await fetch('/api/workspace/share', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          artifactId: projectArtifact.id,
-          name: projectArtifact.name,
-          type: projectArtifact.type,
-          path: projectArtifact.path,
-          content: projectArtifact.content,
+          artifactId: liveArtifact.id,
+          name: liveArtifact.name,
+          type: liveArtifact.type,
+          path: liveArtifact.path,
+          content: liveArtifact.content,
         }),
       });
       const result = await response.json() as { error?: string; publicId?: string };
@@ -1359,6 +1361,7 @@ export function WorkspaceCanvas({
     setGithubBusy(true);
     setCollaborationStatus('');
     try {
+      await preparePrivateSpace();
       const doc = new Y.Doc();
       doc.getText('content').insert(0, liveArtifact.content);
       const documentState = encodeBase64Update(Y.encodeStateAsUpdate(doc));
@@ -1403,6 +1406,7 @@ export function WorkspaceCanvas({
     setIsImporting(true);
     try {
       const imported = await parseImportedFile(file);
+      imported.path = uniqueArtifactPath(imported.path, useAppStore.getState().workspaceFiles.map((file) => file.path));
       applyImportedArtifact(imported);
     } catch (error) {
       console.error('[Workspace import] Could not parse the selected file:', error);
@@ -1431,7 +1435,7 @@ export function WorkspaceCanvas({
     if (!imageModal.paragraph) return;
     setIsGeneratingImage(true);
     try {
-      const prompt = `${imageModal.prompt || imageModal.paragraph}, ${imageModal.style.toLowerCase()} style, editorial illustration, detailed`;
+      const prompt = `${imageModal.prompt || imageModal.paragraph}, ${imageModal.style.toLowerCase()} style, editorial illustration, detailed, high quality`;
       const res = await fetch('/api/generate-image', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1459,21 +1463,8 @@ export function WorkspaceCanvas({
     }
   };
 
-  const applyTemplate = (template: { name: string; type: 'document' | 'web'; language: string; path: string; content: string }) => {
-    const artifact: WorkspaceArtifact = {
-      id: `template-${Date.now()}`,
-      name: template.name,
-      type: template.type,
-      content: template.content,
-      language: (template.language === 'html' || template.language === 'markdown' || template.language === 'json' || template.language === 'typescript' || template.language === 'javascript' || template.language === 'css' || template.language === 'python' || template.language === 'jsx' || template.language === 'tsx' || template.language === 'py'
-        ? template.language
-        : 'markdown') as WorkspaceArtifact['language'],
-      path: template.path,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    };
-
-    applyImportedArtifact(artifact);
+  const applyTemplate = (template: CanvasTemplate) => {
+    applyImportedArtifact(createTemplateCopy(template, useAppStore.getState().workspaceFiles));
   };
 
   const handleCopy = async () => {
@@ -1481,9 +1472,10 @@ export function WorkspaceCanvas({
     try {
       await navigator.clipboard.writeText(liveArtifact.content);
       setCopied(true);
+      setExportNotice('Contenido copiado al portapapeles.');
       window.setTimeout(() => setCopied(false), 1600);
     } catch {
-      // no-op
+      setExportNotice('No se pudo copiar automáticamente. Selecciona el texto y cópialo manualmente.');
     }
   };
 
@@ -1493,32 +1485,20 @@ export function WorkspaceCanvas({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = liveArtifact.path.split('/').pop() || 'yosseling-artifact.txt';
+    a.download = liveArtifact.path.replace(/\\/g, '/').split('/').pop() || 'yosseling-artifact.txt';
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+    setExportNotice('Archivo descargado.');
   };
 
-  const handleDownloadWorkspaceFile = (file: WorkspaceFile) => {
-    if (!file.binaryData) {
-      handleDownload();
-      return;
-    }
-    const raw = atob(file.binaryData);
-    const bytes = Uint8Array.from(raw, (character) => character.charCodeAt(0));
-    downloadBlob(
-      new Blob([bytes], { type: file.binaryMimeType ?? 'application/octet-stream' }),
-      file.path.split('/').pop() ?? 'yosseling-export',
-    );
-  };
-
-  const handleVersionStep = (direction: 'prev' | 'next') => {
-    if (!versions.length) return;
-    const nextIndex = direction === 'prev' ? Math.max(0, versionIndex - 1) : Math.min(versions.length - 1, versionIndex + 1);
-    setVersionIndex(nextIndex);
-    const snapshot = versions[nextIndex];
-    if (snapshot && onArtifactChange) onArtifactChange(snapshot);
+  const handleVersionStep = (offset: -1 | 1) => {
+    const index = history.index + offset;
+    const snapshot = history.versions[index];
+    if (!snapshot || snapshot.id !== liveArtifact?.id || collaboration) return;
+    setHistory({ ...history, index });
+    updateActiveFile(snapshot.content);
   };
 
   const downloadBlob = (blob: Blob, filename: string) => {
@@ -1529,7 +1509,7 @@ export function WorkspaceCanvas({
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
   };
 
   const getSelectedParagraph = () => {
@@ -1548,236 +1528,241 @@ export function WorkspaceCanvas({
     return (beforeLine + afterLine).trim();
   };
 
+  /**
+   * Pide al servidor un archivo real (PDF con texto seleccionable, DOCX nativo o PPTX).
+   * Devuelve el nombre descargado o null si falla (para usar el respaldo local).
+   */
+  const requestServerExport = async (kind: 'pdf' | 'docx' | 'pptx' | 'xlsx'): Promise<string | null> => {
+    if (!liveArtifact || navigator.onLine === false) return null;
+    const profile = useAppStore.getState();
+    if (!profile.authUser || profile.settings.runtimeMode === 'local') return null;
+    try {
+      const res = await fetch('/api/artifacts/export', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          kind,
+          title: extractReadableTitle(kind, liveArtifact.content, artifactBaseName(liveArtifact.path)),
+          content: liveArtifact.content,
+        }),
+      });
+      if (!res.ok) {
+        const detail = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(detail?.error || `HTTP ${res.status}`);
+      }
+      if (res.redirected || res.headers.get('content-type')?.includes('text/html')) throw new Error('Sesión caducada.');
+      const blob = await res.blob();
+      if (!blob.size) throw new Error('El archivo exportado llegó vacío.');
+      const headerName = res.headers.get('X-Artifact-Filename');
+      let filename = `${artifactBaseName(liveArtifact.path)}.${kind}`;
+      if (headerName) {
+        try {
+          filename = decodeURIComponent(headerName);
+        } catch {
+          /* conserva el nombre por defecto */
+        }
+      }
+      downloadBlob(blob, filename);
+      return filename;
+    } catch (error) {
+      console.warn(`[Export ${kind.toUpperCase()}] Respaldo local:`, error);
+      return null;
+    }
+  };
+
   const handleExportPdf = async () => {
-    if (!liveArtifact) return;
-    const previewFrame = document.querySelector('iframe[title="Workspace preview"]') as HTMLIFrameElement | null;
-    const target = previewFrame?.contentWindow?.document.body;
-    if (!target) return;
+    if (!liveArtifact || isExportingPdf) return;
+    setIsExportingPdf(true);
+    setExportNotice('Preparando el PDF…');
 
-    const canvas = await html2canvas(target, { backgroundColor: '#0a0a0c', scale: 2 });
-    const imgData = canvas.toDataURL('image/png');
-    const pdf = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
-    const pageWidth = pdf.internal.pageSize.getWidth();
-    const pageHeight = pdf.internal.pageSize.getHeight();
-    const imageWidth = pageWidth - 40;
-    const imageHeight = (canvas.height * imageWidth) / canvas.width;
-    let heightLeft = imageHeight;
-    let position = 20;
-
-    pdf.addImage(imgData, 'PNG', 20, position, imageWidth, imageHeight);
-    heightLeft -= pageHeight - 40;
-
-    while (heightLeft > 0) {
-      position = heightLeft - imageHeight + 40;
-      pdf.addPage();
-      pdf.addImage(imgData, 'PNG', 20, position, imageWidth, imageHeight);
-      heightLeft -= pageHeight - 40;
+    const serverFile = await requestServerExport('pdf');
+    if (serverFile) {
+      setExportNotice('PDF descargado.');
+      setIsExportingPdf(false);
+      return;
     }
 
-    pdf.save((liveArtifact.path.split('/').pop() ?? 'yosseling-artifact') + '.pdf');
+    // La vista previa visible está aislada en un iframe sin `allow-same-origin` (y en la pestaña
+    // Exportar ni siquiera está montada). Generamos una copia estática sin scripts en un iframe
+    // oculto accesible para capturarla con html2canvas sin romper el aislamiento del preview.
+    const frame = document.createElement('iframe');
+    frame.setAttribute('sandbox', 'allow-same-origin');
+    frame.setAttribute('aria-hidden', 'true');
+    frame.tabIndex = -1;
+    frame.style.cssText =
+      'position:fixed;left:-10000px;top:0;width:794px;height:1123px;border:0;pointer-events:none;background:#0a0a0c;';
+    const cleanupFrame = () => frame.remove();
+
+    try {
+      const loaded = new Promise<void>((resolve, reject) => {
+        const timer = window.setTimeout(
+          () => reject(new Error('La vista previa tardó demasiado en cargar.')),
+          12_000,
+        );
+        frame.addEventListener('load', () => {
+          window.clearTimeout(timer);
+          resolve();
+        }, { once: true });
+      });
+      frame.srcdoc = previewDoc;
+      document.body.appendChild(frame);
+      await loaded;
+
+      const doc = frame.contentDocument;
+      if (!doc?.body) throw new Error('No se pudo preparar la vista previa.');
+      const pageWidthPx = 794;
+      const contentHeight = Math.max(
+        doc.documentElement.scrollHeight,
+        doc.body.scrollHeight,
+        1123,
+      );
+      frame.style.height = `${contentHeight}px`;
+      await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+
+      const canvas = await html2canvas(doc.body, {
+        backgroundColor: '#0a0a0c',
+        scale: 2,
+        width: pageWidthPx,
+        height: contentHeight,
+        windowWidth: pageWidthPx,
+        windowHeight: contentHeight,
+        logging: false,
+      });
+      if (!canvas.width || !canvas.height) throw new Error('La captura del documento quedó vacía.');
+
+      const pdf = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
+      const pageWidth = pdf.internal.pageSize.getWidth();
+      const pageHeight = pdf.internal.pageSize.getHeight();
+      const margin = 20;
+      const imageWidth = pageWidth - margin * 2;
+      const usableHeight = pageHeight - margin * 2;
+      const pxPerPt = canvas.width / imageWidth;
+      const sliceHeightPx = Math.max(1, Math.floor(usableHeight * pxPerPt));
+      const totalPages = Math.max(1, Math.ceil(canvas.height / sliceHeightPx));
+
+      for (let page = 0; page < totalPages; page += 1) {
+        if (page > 0) pdf.addPage();
+        const sourceY = page * sliceHeightPx;
+        const sliceHeight = Math.min(sliceHeightPx, canvas.height - sourceY);
+        if (sliceHeight <= 0) break;
+
+        const slice = document.createElement('canvas');
+        slice.width = canvas.width;
+        slice.height = sliceHeight;
+        const context2d = slice.getContext('2d');
+        if (!context2d) throw new Error('No se pudo crear la página del PDF.');
+        context2d.fillStyle = '#0a0a0c';
+        context2d.fillRect(0, 0, slice.width, slice.height);
+        context2d.drawImage(canvas, 0, sourceY, canvas.width, sliceHeight, 0, 0, canvas.width, sliceHeight);
+        pdf.addImage(
+          slice.toDataURL('image/png'),
+          'PNG',
+          margin,
+          margin,
+          imageWidth,
+          sliceHeight / pxPerPt,
+        );
+      }
+
+      pdf.save(`${artifactBaseName(liveArtifact.path)}.pdf`);
+      setExportNotice('PDF descargado.');
+    } catch (error) {
+      console.error('[Export PDF] Error:', error);
+      setExportNotice(
+        error instanceof Error
+          ? `No se pudo exportar el PDF: ${error.message}`
+          : 'No se pudo exportar el PDF.',
+      );
+    } finally {
+      cleanupFrame();
+      setIsExportingPdf(false);
+    }
   };
 
   const handleExportDocx = async () => {
     if (!liveArtifact) return;
-    setExportStatus('');
-    try {
-      const { Document, HeadingLevel, Paragraph, Packer, TextRun } = await import('docx');
-      let insideCodeBlock = false;
-      const paragraphs = liveArtifact.content.split(/\r?\n/).flatMap((rawLine) => {
-        const line = rawLine.trimEnd();
-        if (/^\s*```/.test(line)) {
-          insideCodeBlock = !insideCodeBlock;
-          return [];
-        }
-        if (!line.trim()) return [new Paragraph({ text: '' })];
-        if (insideCodeBlock) {
-          return [new Paragraph({ children: [new TextRun({ text: line, font: 'Courier New', size: 18 })] })];
-        }
-        const heading = line.match(/^(#{1,6})\s+(.+)$/);
-        if (heading) {
-          const level = heading[1].length === 1 ? HeadingLevel.HEADING_1
-            : heading[1].length === 2 ? HeadingLevel.HEADING_2
-              : HeadingLevel.HEADING_3;
-          return [new Paragraph({ text: heading[2], heading: level })];
-        }
-        const bullet = line.match(/^\s*[-*]\s+(.+)$/);
-        if (bullet) return [new Paragraph({ text: bullet[1], bullet: { level: 0 } })];
-        const numbered = line.match(/^\s*\d+[.)]\s+(.+)$/);
-        if (numbered) return [new Paragraph({ text: numbered[1], numbering: { reference: 'default-numbering', level: 0 } })];
-        return [new Paragraph({
-          children: [new TextRun(line.replace(/\*\*(.+?)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1'))],
-        })];
-      });
-      const documentFile = new Document({
-        numbering: { config: [{ reference: 'default-numbering', levels: [{ level: 0, format: 'decimal', text: '%1.', alignment: 'start', style: { paragraph: { indent: { left: 720, hanging: 260 } } } }] }] },
-        sections: [{ children: paragraphs }],
-      });
-      const blob = await Packer.toBlob(documentFile);
-      const filename = (liveArtifact.path.split('/').pop() ?? 'yosseling-artifact').replace(/\.[^/.]+$/, '') + '.docx';
-      downloadBlob(blob, filename);
-      setExportStatus(language === 'en' ? 'DOCX exported successfully.' : 'Documento DOCX exportado correctamente.');
-    } catch (error) {
-      console.error('[Export DOCX] Error:', error);
-      setExportStatus(error instanceof Error
-        ? language === 'en' ? `Could not export DOCX: ${error.message}` : `No se pudo exportar DOCX: ${error.message}`
-        : language === 'en' ? 'Could not export DOCX.' : 'No se pudo exportar DOCX.');
-    }
-  };
+    setExportNotice('Preparando el documento de Word…');
 
-  const handleExportXlsx = async () => {
-    if (!liveArtifact) return;
-    setExportStatus('');
+    const serverFile = await requestServerExport('docx');
+    if (serverFile) {
+      setExportNotice('Documento de Word (.docx) descargado.');
+      return;
+    }
+
     try {
-      const ExcelJSModule = await import('exceljs');
-      const ExcelJS = ExcelJSModule.default ?? ExcelJSModule;
-      const workbook = new ExcelJS.Workbook();
-      const worksheet = workbook.addWorksheet('Datos');
-      const normalizeCell = (value: unknown): string | number | boolean => {
-        if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return value;
-        if (value == null) return '';
-        return JSON.stringify(value);
-      };
-      let rows: Array<Array<string | number | boolean>> = [];
-      try {
-        const parsed: unknown = JSON.parse(liveArtifact.content);
-        if (Array.isArray(parsed) && parsed.length && parsed.every((row) => row && typeof row === 'object' && !Array.isArray(row))) {
-          const records = parsed as Array<Record<string, unknown>>;
-          const columns = Array.from(new Set(records.flatMap((record) => Object.keys(record))));
-          rows = [columns, ...records.map((record) => columns.map((column) => normalizeCell(record[column])))];
-        } else if (Array.isArray(parsed)) {
-          rows = parsed.map((row) => (Array.isArray(row) ? row : [row]).map(normalizeCell));
-        } else if (parsed && typeof parsed === 'object') {
-          const record = parsed as Record<string, unknown>;
-          rows = [['Campo', 'Valor'], ...Object.entries(record).map(([key, value]) => [key, normalizeCell(value)])];
-        }
-      } catch {
-        const tableLines = liveArtifact.content.split(/\r?\n/).filter((line) => line.includes('|'));
-        if (tableLines.length >= 2) {
-          rows = tableLines
-            .filter((line) => !/^\s*\|?[\s:|-]+\|?\s*$/.test(line))
-            .map((line) => line.trim().replace(/^\||\|$/g, '').split('|').map((cell) => cell.trim()));
-        } else if (/\.(csv|tsv)$/i.test(liveArtifact.path)) {
-          const parsed = XLSX.read(liveArtifact.content, { type: 'string', raw: true });
-          const sheet = parsed.Sheets[parsed.SheetNames[0]];
-          rows = sheet ? XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' }).map((row) => (row as unknown[]).map(normalizeCell)) : [];
-        }
-      }
-      if (!rows.length) rows = [['Contenido'], ...liveArtifact.content.split(/\r?\n/).filter(Boolean).map((line) => [line])];
-      worksheet.addRows(rows);
-      const header = worksheet.getRow(1);
-      header.font = { bold: true, color: { argb: 'FFFFFFFF' } };
-      header.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF6D28D9' } };
-      worksheet.views = [{ state: 'frozen', ySplit: 1 }];
-      worksheet.columns.forEach((column) => {
-        column.width = Math.min(42, Math.max(12, ...(column.values ?? []).map((value) => String(value ?? '').length + 2)));
-      });
-      const buffer = await workbook.xlsx.writeBuffer();
-      const filename = (liveArtifact.path.split('/').pop() ?? 'yosseling-artifact').replace(/\.[^/.]+$/, '') + '.xlsx';
-      downloadBlob(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), filename);
-      setExportStatus(language === 'en' ? 'XLSX spreadsheet exported successfully.' : 'Hoja XLSX exportada correctamente.');
-    } catch (error) {
-      console.error('[Export XLSX] Error:', error);
-      setExportStatus(error instanceof Error
-        ? language === 'en' ? `Could not export XLSX: ${error.message}` : `No se pudo exportar XLSX: ${error.message}`
-        : language === 'en' ? 'Could not export XLSX.' : 'No se pudo exportar XLSX.');
+      const base = artifactBaseName(liveArtifact.path);
+      const blob = await makeDocx({ title: base, content: liveArtifact.content });
+      downloadBlob(blob, base + '.docx');
+      setExportNotice('Word descargado desde este dispositivo.');
+    } catch {
+      setExportNotice('No se pudo crear el archivo Word. Prueba con un documento más pequeño.');
     }
   };
 
   const handleExportHtml = () => {
     if (!liveArtifact) return;
-    const blob = new Blob([previewDoc], { type: 'text/html;charset=utf-8' });
-    downloadBlob(blob, (liveArtifact.path.split('/').pop() ?? 'yosseling-artifact') + '.html');
+    const lower = liveArtifact.path.toLowerCase();
+    const isHtmlArtifact = lower.endsWith('.html') || lower.endsWith('.htm')
+      || liveArtifact.type === 'web'
+      || /<!doctype html|<html\b/i.test(liveArtifact.content);
+    const htmlContent = isHtmlArtifact ? liveArtifact.content : previewDoc;
+    const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
+    downloadBlob(blob, `${artifactBaseName(liveArtifact.path)}.html`);
+    setExportNotice('Documento HTML descargado.');
   };
 
-  const handleExportProjectZip = async () => {
-    if (!workspaceFiles.length) return;
-    setExportStatus('');
+  const handleExportXlsx = async () => {
+    if (!liveArtifact) return;
+    setExportNotice('Preparando la hoja de cálculo…');
+    const serverFile = await requestServerExport('xlsx');
+    if (serverFile) {
+      setExportNotice('Hoja de cálculo Excel (.xlsx) descargada.');
+      return;
+    }
     try {
-      const archive = new JSZip();
-      workspaceFiles.forEach((file) => {
-        if (file.binaryData) {
-          const raw = atob(file.binaryData);
-          archive.file(file.path, Uint8Array.from(raw, (character) => character.charCodeAt(0)));
-        } else {
-          archive.file(file.path, file.content);
-        }
-      });
-      const blob = await archive.generateAsync({ type: 'blob' });
-      downloadBlob(blob, 'yosseling-project.zip');
-      setExportStatus(language === 'en'
-        ? `${workspaceFiles.length} files exported to ZIP.`
-        : `${workspaceFiles.length} archivos exportados en ZIP.`);
+      const sheets = parseSpreadsheet(liveArtifact.content);
+      const workbook = XLSX.utils.book_new();
+      if (sheets.length > 0) {
+        sheets.forEach((sheet, index) => {
+          const worksheet = XLSX.utils.aoa_to_sheet(sheet.rows);
+          XLSX.utils.book_append_sheet(workbook, worksheet, (sheet.name || `Hoja${index + 1}`).slice(0, 31));
+        });
+      } else {
+        const lines = liveArtifact.content.split('\n').map((line) => line.replace(/^#+\s*/, '').trim()).filter(Boolean);
+        const worksheet = XLSX.utils.aoa_to_sheet([['Contenido'], ...lines.map((line) => [line])]);
+        XLSX.utils.book_append_sheet(workbook, worksheet, 'Datos');
+      }
+      const buffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
+      const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      downloadBlob(blob, `${artifactBaseName(liveArtifact.path)}.xlsx`);
+      setExportNotice('Hoja de cálculo Excel (.xlsx) descargada.');
     } catch (error) {
-      console.error('[Export ZIP] Error:', error);
-      setExportStatus(error instanceof Error
-        ? language === 'en' ? `Could not export project: ${error.message}` : `No se pudo exportar el proyecto: ${error.message}`
-        : language === 'en' ? 'Could not export project.' : 'No se pudo exportar el proyecto.');
+      console.error('[Export XLSX] Error:', error);
+      setExportNotice('No se pudo exportar la hoja de cálculo.');
     }
   };
 
   const handleExportPptx = async () => {
     if (!liveArtifact) return;
+    setExportNotice('Preparando la presentación…');
+
+    const serverFile = await requestServerExport('pptx');
+    if (serverFile) {
+      setExportNotice('Presentación PowerPoint (.pptx) descargada.');
+      return;
+    }
+
     try {
-      const PptxGenJSModule = await import('pptxgenjs');
-      const PptxGenJS = PptxGenJSModule.default || PptxGenJSModule;
-      const pptx = new PptxGenJS();
-      pptx.layout = 'LAYOUT_16x9';
-      pptx.defineSlideMaster({
-        title: 'MASTER_SLIDE',
-        background: { color: '090b12' },
-        objects: [
-          { rect: { x: 0, y: 0, w: '100%', h: '100%', fill: { color: '090b12' } } },
-          { rect: { x: 0.5, y: 0.4, w: 0.15, h: 0.6, fill: { color: '8b5cf6' } } },
-          { text: { text: 'Yosseling Studio', options: { x: 0.8, y: 0.45, fontSize: 12, color: 'a78bfa', bold: true } } }
-        ]
+      const base = artifactBaseName(liveArtifact.path, 'presentacion');
+      const pptx = buildPresentation({
+        title: extractReadableTitle('pptx', liveArtifact.content, base),
+        content: liveArtifact.content,
       });
-
-      const sections = liveArtifact.content.split(/(?=^#\s+)/m).filter(Boolean);
-      if (sections.length === 0) sections.push(liveArtifact.content);
-      const isNumberedSlideDeck = sections.every((section) => /^#\s*(?:(?:slide|diapositiva)\s*)?\d+\b/im.test(section.trim()));
-
-      if (!isNumberedSlideDeck) {
-        const titleSlide = pptx.addSlide({ masterName: 'MASTER_SLIDE' });
-        titleSlide.addText(liveArtifact.name || 'Presentación Yosseling', {
-          x: 1.0, y: 2.2, w: '80%', h: 1.5,
-          fontSize: 36, color: 'FFFFFF', bold: true, align: 'left'
-        });
-        titleSlide.addText('Generado automáticamente con IA', {
-          x: 1.0, y: 3.8, w: '80%', h: 0.8,
-          fontSize: 16, color: 'd4d4d8', align: 'left'
-        });
-      }
-
-      // Slides de contenido
-      sections.forEach((sec) => {
-        const lines = sec.split('\n').filter(Boolean);
-        const heading = lines.find(l => l.startsWith('#'))?.replace(/^#+\s*/, '') || 'Sección';
-        const bodyLines = lines.filter(l => !l.startsWith('#')).map(l => l.replace(/^[-*]\s*/, ''));
-
-        const slide = pptx.addSlide({ masterName: 'MASTER_SLIDE' });
-        slide.addText(heading, {
-          x: 1.0, y: 0.8, w: '80%', h: 0.8,
-          fontSize: 24, color: 'FFFFFF', bold: true
-        });
-
-        if (bodyLines.length > 0) {
-          slide.addText(bodyLines.join('\n'), {
-            x: 1.0, y: 1.8, w: '80%', h: 4.5,
-            fontSize: 14, color: 'e2e8f0', bullet: true, lineSpacing: 22
-          });
-        }
-      });
-
-      const fileName = (liveArtifact.path.split('/').pop() ?? 'presentacion').replace(/\.[^/.]+$/, '') + '.pptx';
-      await pptx.writeFile({ fileName });
-      setExportStatus(language === 'en'
-        ? `PPTX exported (${sections.length + (isNumberedSlideDeck ? 0 : 1)} slides).`
-        : `Presentación PPTX exportada (${sections.length + (isNumberedSlideDeck ? 0 : 1)} diapositivas).`);
+      await pptx.writeFile({ fileName: base + '.pptx' });
+      setExportNotice('Presentación PowerPoint descargada.');
     } catch (err) {
       console.error('[Export PPTX] Error:', err);
-      setExportStatus(err instanceof Error
-        ? language === 'en' ? `Could not export PPTX: ${err.message}` : `No se pudo exportar PPTX: ${err.message}`
-        : language === 'en' ? 'Could not export PPTX.' : 'No se pudo exportar PPTX.');
+      setExportNotice('No se pudo exportar la presentación PowerPoint.');
     }
   };
 
@@ -1824,11 +1809,11 @@ export function WorkspaceCanvas({
   if (!liveArtifact) {
     return (
       <div className="flex h-full flex-col bg-[#090b12] text-slate-300">
-        <header className="grid min-h-12 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 border-b border-white/[0.07] bg-[#17171e] px-3 sm:px-4">
+        <header className="flex min-h-12 shrink-0 flex-wrap items-center justify-between py-1.5 [&_button]:min-h-9 [&_button]:min-w-9 gap-2 border-b border-white/[0.07] bg-[#17171e] px-3 sm:gap-3 sm:px-4">
           <div className="flex min-w-0 items-center gap-2">
             <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-violet-500/15 text-sm font-bold text-violet-300">Y</div>
-            <div className="hidden min-w-0 sm:block">
-              <p className="text-[9px] leading-3 text-slate-500">{translate(language, 'workspace.project')}</p>
+            <div className="hidden min-w-0 lg:block">
+              <p className="text-[9px] leading-3 text-slate-500">Proyecto</p>
               <p className="truncate text-[11px] font-medium text-slate-200">{githubRepo ? `${githubRepo.owner}/${githubRepo.repository}` : 'Nuevo proyecto'}</p>
             </div>
             <button
@@ -1836,24 +1821,25 @@ export function WorkspaceCanvas({
               onClick={onToggleChat}
               disabled={!onToggleChat}
               className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-white/[0.08] px-2 py-1.5 text-[10px] text-slate-300 transition hover:bg-white/[0.06] hover:text-white disabled:opacity-50"
-              aria-label={translate(language, isChatCollapsed ? 'workspace.showChat' : 'workspace.collapseChat')}
+              aria-label={isChatCollapsed ? 'Mostrar chat' : 'Ocultar chat'}
             >
               {isChatCollapsed ? <PanelLeftOpen size={13} /> : <PanelLeftClose size={13} />}
-              <span className="hidden xl:inline">{translate(language, isChatCollapsed ? 'workspace.showChat' : 'workspace.collapseChat')}</span>
+              <span className="hidden xl:inline">{isChatCollapsed ? 'Mostrar chat' : 'Ocultar chat'}</span>
             </button>
           </div>
-          <nav className="flex items-center rounded-md border border-white/[0.07] bg-[#101116] p-0.5" aria-label="Workspace view">
+          <nav className="order-last flex w-full items-center justify-center rounded-md md:order-none md:w-auto border border-white/[0.07] bg-[#101116] p-0.5" aria-label="Vistas del área de trabajo">
             {TAB_ITEMS.slice(0, 2).map((tab) => (
               <button
                 key={tab.key}
                 type="button"
                 onClick={() => setWorkspacePanelTab(tab.key)}
+                aria-current={workspacePanelTab === tab.key ? 'page' : undefined}
                 className={cn(
                   'whitespace-nowrap rounded px-2.5 py-1.5 text-[10px] transition sm:px-3',
                   workspacePanelTab === tab.key ? 'bg-[#292a34] text-white' : 'text-slate-400 hover:text-white',
                 )}
               >
-                {translate(language, tab.key === 'preview' ? 'workspace.preview' : 'workspace.code')}
+                {tab.key === 'code' ? 'Editar' : tab.label}
               </button>
             ))}
           </nav>
@@ -1864,7 +1850,7 @@ export function WorkspaceCanvas({
               disabled={githubBusy}
               className="hidden items-center gap-1.5 rounded-md border border-white/[0.08] px-2 py-1.5 text-[10px] text-slate-300 hover:bg-white/[0.06] lg:inline-flex"
             >
-              <RefreshCw size={12} className={githubBusy ? 'animate-spin' : ''} /> {translate(language, 'workspace.gitSync')}
+              <RefreshCw size={12} className={githubBusy ? 'animate-spin' : ''} /> Sincronizar
             </button>
             <button
               type="button"
@@ -1872,15 +1858,17 @@ export function WorkspaceCanvas({
               disabled={githubBusy}
               className="hidden items-center gap-1.5 rounded-md border border-white/[0.08] px-2 py-1.5 text-[10px] text-slate-300 hover:bg-white/[0.06] xl:inline-flex"
             >
-              <Github size={12} /> {translate(language, 'workspace.repository')}
+              <Github size={12} /> Repositorio Git
             </button>
             <button
               type="button"
               onClick={() => void handleShareArtifact()}
               disabled={githubBusy}
-              className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.08] px-2 py-1.5 text-[10px] text-slate-300 hover:bg-white/[0.06]"
+              aria-label="Compartir proyecto"
+              title="Compartir proyecto"
+              className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.08] px-2 py-1.5 text-[10px] text-slate-300 hover:bg-white/[0.06] disabled:opacity-50"
             >
-              <Share2 size={12} /><span className="hidden md:inline">{translate(language, 'workspace.share')}</span>
+              <Share2 size={12} /><span className="hidden 2xl:inline">Compartir</span>
             </button>
             {!collaboration && (
               <button
@@ -1893,32 +1881,24 @@ export function WorkspaceCanvas({
                 <Users size={12} />
               </button>
             )}
-            <button type="button" onClick={() => setWorkspacePanelTab('exports')} className="hidden rounded-md border border-white/[0.08] px-2 py-1.5 text-[10px] text-slate-300 hover:bg-white/[0.06] sm:inline-flex">
-              {translate(language, 'workspace.export')}
+            <button type="button" aria-label="Exportar" title="Exportar" onClick={() => setWorkspacePanelTab('exports')} className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.08] px-2 py-1.5 text-[10px] text-slate-300 hover:bg-white/[0.06]">
+              <Download size={12} /><span className="hidden sm:inline">Exportar</span>
             </button>
             <button
               type="button"
               onClick={onToggleFullIde}
               disabled={!onToggleFullIde}
-              className="hidden items-center gap-1.5 rounded-md border border-violet-400/25 bg-violet-400/10 px-2 py-1.5 text-[10px] text-violet-100 hover:bg-violet-400/20 md:inline-flex disabled:opacity-50"
+              className="hidden items-center gap-1.5 whitespace-nowrap rounded-md border border-violet-400/25 bg-violet-400/10 px-2 py-1.5 text-[10px] text-violet-100 hover:bg-violet-400/20 lg:inline-flex disabled:opacity-50"
             >
               {isFullIdeMode ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
-              {translate(language, isFullIdeMode ? 'workspace.exitIde' : 'workspace.fullIde')}
-            </button>
-            <button
-              type="button"
-              onClick={() => updateSettings({ language: language === 'es' ? 'en' : 'es' })}
-              aria-label={translate(language, 'header.language')}
-              title={translate(language, 'header.language')}
-              className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] px-2 py-1.5 text-[10px] text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
-            >
-              {language.toUpperCase()}
+              {isFullIdeMode ? 'Salir del IDE' : 'Modo IDE completo'}
             </button>
             <button
               type="button"
               onClick={() => importInputRef.current?.click()}
+              disabled={isImporting}
               aria-label="Importar archivos"
-              className="rounded-md p-1.5 text-slate-400 hover:bg-white/[0.06] hover:text-white"
+              className="rounded-md p-1.5 text-slate-400 hover:bg-white/[0.06] hover:text-white disabled:opacity-50"
               title={isImporting ? 'Importando…' : 'Importar archivos'}
             >
               <FolderOpen size={14} />
@@ -1949,10 +1929,10 @@ export function WorkspaceCanvas({
         {collaborationStatus && <p role="status" className="px-4 py-2 text-[10px] text-emerald-100/80">{collaborationStatus}</p>}
 
         <div className="flex min-h-0 flex-1 overflow-hidden">
-          <aside className="w-[190px] shrink-0 border-r border-white/[0.07] bg-[#101117]">
+          <aside className="hidden w-[190px] shrink-0 lg:block border-r border-white/[0.07] bg-[#101117]">
             <FileExplorer />
           </aside>
-          <section className="flex min-w-0 flex-1 flex-col gap-5 overflow-y-auto p-5">
+          <section className="flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-3 sm:p-5">
           <div
             onDragOver={(event) => { event.preventDefault(); setIsDraggingFile(true); }}
             onDragLeave={() => setIsDraggingFile(false)}
@@ -1966,13 +1946,17 @@ export function WorkspaceCanvas({
               <Sparkles className="h-4 w-4" />
               <span className="text-xs font-semibold uppercase tracking-[0.2em]">Importar documento</span>
             </div>
-            <p className="text-sm text-slate-300">Arrastra un PDF, DOCX, PPTX, XLSX o CSV para abrirlo automáticamente en el Workspace.</p>
+            <p className="text-sm text-slate-300">Arrastra un PDF, DOCX, PPTX, XLSX o CSV para editarlo.</p>
+            <button type="button" onClick={() => importInputRef.current?.click()} disabled={isImporting}
+              className="mt-3 rounded-xl border border-violet-400/25 bg-violet-500/15 px-4 py-3 text-sm text-violet-100">
+              {isImporting ? 'Importando…' : 'Elegir archivo'}
+            </button>
           </div>
 
           <div className="rounded-2xl border border-purple-500/20 bg-purple-500/10 p-4">
             <div className="mb-2 flex items-center gap-2 text-purple-200">
               <Sparkles className="h-4 w-4" />
-              <span className="text-xs font-semibold uppercase tracking-[0.2em]">Quick starters</span>
+              <span className="text-xs font-semibold uppercase tracking-[0.2em]">Plantillas rápidas</span>
             </div>
             <p className="text-sm text-slate-300">Inicia un proyecto con una plantilla lista para editar.</p>
           </div>
@@ -1988,7 +1972,7 @@ export function WorkspaceCanvas({
                 <div className="mb-2 flex items-center justify-between">
                   <span className="text-sm font-medium text-white">{starter.name}</span>
                   <span className="rounded-full border border-purple-500/20 bg-purple-500/10 px-2 py-0.5 text-[9px] uppercase tracking-[0.12em] text-purple-200">
-                    {starter.type === 'web' ? 'Web' : 'Doc'}
+                    {starter.type === 'web' ? 'Web' : starter.path.startsWith('presentaciones/') ? 'PPTX' : 'Word'}
                   </span>
                 </div>
                 <p className="text-xs text-slate-400">{starter.path}</p>
@@ -2038,11 +2022,11 @@ export function WorkspaceCanvas({
 
   return (
     <div className="flex h-full flex-col bg-[#090b12] text-white">
-      <header className="grid min-h-12 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 border-b border-white/[0.07] bg-[#17171e] px-3 sm:px-4">
+      <header className="flex min-h-12 shrink-0 flex-wrap items-center justify-between py-1.5 [&_button]:min-h-9 [&_button]:min-w-9 gap-2 border-b border-white/[0.07] bg-[#17171e] px-3 sm:gap-3 sm:px-4">
         <div className="flex min-w-0 items-center gap-2">
           <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-violet-500/15 text-sm font-bold text-violet-300">Y</div>
-          <div className="hidden min-w-0 sm:block">
-            <p className="text-[9px] leading-3 text-slate-500">{translate(language, 'workspace.project')}</p>
+          <div className="hidden min-w-0 lg:block">
+            <p className="text-[9px] leading-3 text-slate-500">Proyecto</p>
             <p className="max-w-48 truncate text-[11px] font-medium text-slate-200">
               {githubRepo ? `${githubRepo.owner}/${githubRepo.repository}` : liveArtifact.name}
             </p>
@@ -2052,20 +2036,21 @@ export function WorkspaceCanvas({
             onClick={onToggleChat}
             disabled={!onToggleChat}
             className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-white/[0.08] px-2 py-1.5 text-[10px] text-slate-300 transition hover:bg-white/[0.06] hover:text-white disabled:opacity-50"
-            aria-label={translate(language, isChatCollapsed ? 'workspace.showChat' : 'workspace.collapseChat')}
-            title={translate(language, isChatCollapsed ? 'workspace.showChat' : 'workspace.collapseChat')}
+            aria-label={isChatCollapsed ? 'Mostrar chat' : 'Ocultar chat'}
+            title={isChatCollapsed ? 'Mostrar chat' : 'Ocultar chat'}
           >
             {isChatCollapsed ? <PanelLeftOpen size={13} /> : <PanelLeftClose size={13} />}
-            <span className="hidden xl:inline">{translate(language, isChatCollapsed ? 'workspace.showChat' : 'workspace.collapseChat')}</span>
+            <span className="hidden xl:inline">{isChatCollapsed ? 'Mostrar chat' : 'Ocultar chat'}</span>
           </button>
         </div>
 
-        <nav className="flex items-center rounded-md border border-white/[0.07] bg-[#101116] p-0.5" aria-label="Workspace view">
+        <nav className="order-last flex w-full items-center justify-center rounded-md md:order-none md:w-auto border border-white/[0.07] bg-[#101116] p-0.5" aria-label="Vistas del área de trabajo">
           {TAB_ITEMS.slice(0, 2).map((tab) => (
             <button
               key={tab.key}
               type="button"
               onClick={() => setWorkspacePanelTab(tab.key)}
+              aria-current={workspacePanelTab === tab.key ? 'page' : undefined}
               className={cn(
                 'whitespace-nowrap rounded px-2.5 py-1.5 text-[10px] transition sm:px-3',
                 workspacePanelTab === tab.key
@@ -2073,7 +2058,7 @@ export function WorkspaceCanvas({
                   : 'text-slate-400 hover:text-white',
               )}
             >
-              {translate(language, tab.key === 'preview' ? 'workspace.preview' : 'workspace.code')}
+              {tab.key === 'code' ? 'Editar' : tab.label}
             </button>
           ))}
         </nav>
@@ -2087,7 +2072,7 @@ export function WorkspaceCanvas({
             title={githubRepo ? `Sincronizar ${githubRepo.owner}/${githubRepo.repository}` : 'Sincronizar con GitHub'}
           >
             <RefreshCw size={12} className={githubBusy ? 'animate-spin' : ''} />
-            {githubBusy ? 'Syncing…' : translate(language, 'workspace.gitSync')}
+            {githubBusy ? 'Sincronizando…' : 'Sincronizar'}
           </button>
           <button
             type="button"
@@ -2095,49 +2080,43 @@ export function WorkspaceCanvas({
             disabled={githubBusy}
             className="hidden items-center gap-1.5 rounded-md border border-white/[0.08] px-2 py-1.5 text-[10px] text-slate-300 transition hover:bg-white/[0.06] hover:text-white disabled:opacity-50 xl:inline-flex"
           >
-            <Github size={12} /> {translate(language, 'workspace.repository')}
+            <Github size={12} /> Repositorio Git
           </button>
           <button
             type="button"
             onClick={() => void handleShareArtifact()}
             disabled={githubBusy}
-            className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.08] px-2 py-1.5 text-[10px] text-slate-300 transition hover:bg-white/[0.06] hover:text-white disabled:opacity-50"
+            aria-label="Compartir proyecto"
             title="Compartir proyecto"
+            className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.08] px-2 py-1.5 text-[10px] text-slate-300 transition hover:bg-white/[0.06] hover:text-white disabled:opacity-50"
           >
-            <Share2 size={12} /><span className="hidden md:inline">{translate(language, 'workspace.share')}</span>
+            <Share2 size={12} /><span className="hidden 2xl:inline">Compartir</span>
           </button>
           <button
             type="button"
             onClick={() => setWorkspacePanelTab('exports')}
-            className="hidden items-center gap-1.5 rounded-md border border-white/[0.08] px-2 py-1.5 text-[10px] text-slate-300 transition hover:bg-white/[0.06] hover:text-white sm:inline-flex"
+            aria-label="Exportar proyecto"
+            className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.08] px-2 py-1.5 text-[10px] text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
           >
-            <Download size={12} /> {translate(language, 'workspace.export')}
+            <Download size={12} /><span className="hidden sm:inline">Exportar</span>
           </button>
           <button
             type="button"
             onClick={onToggleFullIde}
             disabled={!onToggleFullIde}
-            className="hidden items-center gap-1.5 rounded-md border border-violet-400/25 bg-violet-400/10 px-2 py-1.5 text-[10px] text-violet-100 transition hover:bg-violet-400/20 md:inline-flex disabled:opacity-50"
+            className="hidden items-center gap-1.5 whitespace-nowrap rounded-md border border-violet-400/25 bg-violet-400/10 px-2 py-1.5 text-[10px] text-violet-100 transition hover:bg-violet-400/20 lg:inline-flex disabled:opacity-50"
             aria-pressed={isFullIdeMode}
           >
             {isFullIdeMode ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
-            {translate(language, isFullIdeMode ? 'workspace.exitIde' : 'workspace.fullIde')}
-          </button>
-          <button
-            type="button"
-            onClick={() => updateSettings({ language: language === 'es' ? 'en' : 'es' })}
-            aria-label={translate(language, 'header.language')}
-            title={translate(language, 'header.language')}
-            className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] px-2 py-1.5 text-[10px] text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
-          >
-            {language.toUpperCase()}
+            {isFullIdeMode ? 'Salir del IDE' : 'Modo IDE completo'}
           </button>
           <button
             type="button"
             onClick={() => importInputRef.current?.click()}
-            title="Importar archivos"
+            disabled={isImporting}
+            title={isImporting ? 'Importando…' : 'Importar archivos'}
             aria-label="Importar archivos"
-            className="rounded-md p-1.5 text-slate-400 transition hover:bg-white/[0.06] hover:text-white"
+            className="rounded-md p-1.5 text-slate-400 transition hover:bg-white/[0.06] hover:text-white disabled:opacity-50"
           >
             <FolderOpen size={14} />
           </button>
@@ -2191,7 +2170,7 @@ export function WorkspaceCanvas({
 
       <div className="flex min-h-0 flex-1 overflow-hidden bg-[#101116]">
         {workspacePanelTab === 'code' && drawerOpen && (
-          <aside className="w-[190px] shrink-0 border-r border-white/[0.07] bg-[#101117]">
+          <aside className="hidden w-[190px] shrink-0 border-r border-white/[0.07] bg-[#101117] xl:block">
             <FileExplorer />
           </aside>
         )}
@@ -2203,7 +2182,7 @@ export function WorkspaceCanvas({
           </aside>
         )}
         {workspacePanelTab === 'exports' && drawerOpen && (
-          <aside className="w-[190px] shrink-0 border-r border-white/[0.07] bg-[#101117]">
+          <aside className="hidden w-[190px] shrink-0 border-r border-white/[0.07] bg-[#101117] lg:block">
             <FileExplorer />
           </aside>
         )}
@@ -2213,52 +2192,71 @@ export function WorkspaceCanvas({
               <div className="flex items-center justify-between border-b border-white/5 bg-[#0d0d12] px-3 py-2">
                 <div className="flex items-center gap-2 text-[10px] uppercase tracking-[0.2em] text-slate-400">
                   <MonitorPlay className="h-3.5 w-3.5 text-purple-300" />
-                  Preview
+                  Vista previa
                 </div>
-                <select
-                  value={previewStyle}
-                  onChange={(event) => setPreviewStyle(event.target.value as typeof previewStyle)}
-                  className="rounded-lg border border-white/10 bg-[#0a0a0c] px-2 py-1 text-[10px] text-slate-200 outline-none"
-                >
-                  {PREVIEW_STYLES.map((style) => (
-                    <option key={style.key} value={style.key}>{style.label}</option>
-                  ))}
-                </select>
+                {previewSupportsStyles && (
+                  <select
+                    value={previewStyle}
+                    onChange={(event) => setPreviewStyle(event.target.value as typeof previewStyle)}
+                    aria-label="Estilo de vista previa"
+                    className="rounded-lg border border-white/10 bg-[#0a0a0c] px-2 py-1 text-[10px] text-slate-200 outline-none"
+                  >
+                    {PREVIEW_STYLES.map((style) => (
+                      <option key={style.key} value={style.key}>{style.label}</option>
+                    ))}
+                  </select>
+                )}
               </div>
 
-              <div className="min-h-0 flex-1 overflow-hidden">
-                {selectedWorkspaceFile?.binaryData ? (
-                  <div className="flex h-full flex-col items-center justify-center gap-4 bg-[#0a0a0c] p-6 text-center">
-                    <FileText className="h-10 w-10 text-violet-300" />
-                    <div>
-                      <h2 className="text-sm font-semibold text-white">{selectedWorkspaceFile.path.split('/').pop()}</h2>
-                      <p className="mt-1 text-xs text-slate-400">
-                        {language === 'en' ? 'Generated office file' : 'Archivo de ofimática generado'}
-                        {' · '}{Math.max(1, Math.round(selectedWorkspaceFile.binaryData.length * 0.75 / 1024))} KB
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleDownloadWorkspaceFile(selectedWorkspaceFile)}
-                      className="inline-flex items-center gap-2 rounded-lg bg-violet-600 px-4 py-2 text-xs font-medium text-white transition hover:bg-violet-500"
-                    >
-                      <Download size={14} />
-                      {language === 'en' ? 'Download file' : 'Descargar archivo'}
+              {fields.length > 0 && !collaboration && (
+                <details key={liveArtifact.id} className="max-h-[65%] shrink-0 overflow-y-auto border-b border-violet-400/20 bg-violet-400/[0.07] text-violet-100">
+                  <summary className="cursor-pointer px-4 py-3 text-sm font-medium">Rellenar plantilla · {fields.length} campos</summary>
+                  <form
+                    className="grid gap-3 px-4 pb-4 sm:grid-cols-2"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      const data = new FormData(event.currentTarget);
+                      const values = new Map(fields.map((field, index) => [field, String(data.get('field_' + index) ?? '')]));
+                      const content = fillTemplate(liveArtifact.content, values);
+                      if (content === liveArtifact.content) return;
+                      applyTemplate({
+                        name: liveArtifact.name + ' · Copia', type: 'document', language: 'markdown',
+                        path: liveArtifact.path, content,
+                      });
+                    }}
+                  >
+                    {fields.map((field, index) => (
+                      <label key={field} className="min-w-0 text-xs">
+                        {field}
+                        <input type="text" name={'field_' + index} maxLength={280} autoComplete="off"
+                          className="mt-1 block min-h-11 w-full rounded-xl border border-violet-300/20 bg-black/20 px-3 text-base text-white outline-none focus:border-violet-300" />
+                      </label>
+                    ))}
+                    <button type="submit" className="min-h-11 rounded-xl bg-violet-600 px-4 text-sm font-medium text-white hover:bg-violet-500 sm:col-span-2">
+                      Crear una copia con los datos
                     </button>
-                  </div>
-                ) : workspaceFiles.some((file) => file.path.replace(/\\/g, '/') === 'package.json') ? (
+                  </form>
+                </details>
+              )}
+              <div className="min-h-0 flex-1 overflow-hidden">
+                {projectHasRunnableApp ? (
                   <WebContainerRunner
-                    key={workspaceFiles.find((file) => file.path.replace(/\\/g, '/') === 'package.json')?.id ?? workspaceFiles[0]?.id}
                     files={workspaceFiles}
                     projectName={githubRepo ? `${githubRepo.owner}/${githubRepo.repository}` : liveArtifact.name}
                   />
+                ) : deckPreview && deckPreview.slides.length > 0 ? (
+                  <SlideDeckPreview key={liveArtifact.id} content={liveArtifact.content} title={liveArtifact.name} />
+                ) : sheetPreview.length > 0 ? (
+                  <SpreadsheetPreview key={liveArtifact.id} content={liveArtifact.content} title={liveArtifact.name} />
                 ) : (
                   <iframe
                     title="Workspace preview"
                     key={previewReloadKey}
                     srcDoc={previewDoc}
                     className="h-full w-full border-0 bg-[#0a0a0c]"
-                    sandbox="allow-scripts allow-forms"
+                    ref={previewFrame}
+                    referrerPolicy="no-referrer"
+                    sandbox={liveArtifact.type === 'web' ? 'allow-scripts' : ''}
                   />
                 )}
               </div>
@@ -2267,7 +2265,7 @@ export function WorkspaceCanvas({
                 <div className="border-t border-white/5 bg-[#090b12] p-2">
                   <div className="mb-2 flex items-center gap-2 text-[10px] uppercase tracking-[0.18em] text-purple-300">
                     <Terminal className="h-3.5 w-3.5" />
-                    Console / Logs
+                    Consola / Registros
                   </div>
                   <div className="max-h-32 space-y-1 overflow-y-auto rounded-xl border border-white/10 bg-[#0a0a0c] p-2 text-[11px] text-slate-200">
                     {consoleLogs.length === 0 ? (
@@ -2297,7 +2295,7 @@ export function WorkspaceCanvas({
                       onClick={() => setDrawerOpen((open) => !open)}
                       title={drawerOpen ? 'Ocultar explorador' : 'Mostrar explorador'}
                       aria-label={drawerOpen ? 'Ocultar explorador' : 'Mostrar explorador'}
-                      className="rounded p-1 text-slate-500 hover:bg-white/[0.06] hover:text-white"
+                      className="hidden rounded p-1 text-slate-500 hover:bg-white/[0.06] hover:text-white xl:inline-flex"
                     >
                       <FolderOpen size={13} />
                     </button>
@@ -2335,22 +2333,7 @@ export function WorkspaceCanvas({
                   ))}
                 </div>
                 <div className="relative min-h-0 flex-1 overflow-hidden">
-                  {selectedWorkspaceFile?.binaryData ? (
-                    <div className="flex h-full flex-col items-center justify-center gap-4 text-center">
-                      <FileText className="h-10 w-10 text-violet-300" />
-                      <p className="text-xs text-slate-300">{selectedWorkspaceFile.path.split('/').pop()}</p>
-                      <button
-                        type="button"
-                        onClick={() => handleDownloadWorkspaceFile(selectedWorkspaceFile)}
-                        className="inline-flex items-center gap-2 rounded-lg bg-violet-600 px-4 py-2 text-xs font-medium text-white transition hover:bg-violet-500"
-                      >
-                        <Download size={14} />
-                        {language === 'en' ? 'Download generated file' : 'Descargar archivo generado'}
-                      </button>
-                    </div>
-                  ) : (
-                    <CodeEditor readOnly={false} inputRef={textareaRef} onSelection={handleSelection} />
-                  )}
+                  <CodeEditor readOnly={false} inputRef={textareaRef} onSelection={handleSelection} />
                   {ghostMenu.visible && (
                     <div
                       className="absolute z-20 flex gap-1 rounded-lg border border-white/10 bg-[#17171e] p-1 shadow-xl"
@@ -2376,21 +2359,21 @@ export function WorkspaceCanvas({
                 </div>
               </section>
 
-              <section className="flex min-w-[260px] flex-1 flex-col overflow-hidden bg-[#0b0c11]">
+              <section className="hidden min-w-[260px] flex-1 flex-col overflow-hidden bg-[#0b0c11] lg:flex">
                 <div className="flex h-9 shrink-0 items-center justify-between border-b border-white/[0.06] bg-[#17171e] px-3">
                   <div className="flex items-center gap-2 text-[10px] font-medium text-slate-300">
                     <MonitorPlay className="h-3.5 w-3.5 text-violet-300" />
-                    Live Preview
+                    Vista previa en vivo
                   </div>
                   <div className="flex items-center gap-2">
                     <span className="hidden items-center gap-1 text-[9px] text-emerald-300 sm:inline-flex">
-                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" /> Live
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" /> En vivo
                     </span>
                     <button
                       type="button"
                       onClick={() => setPreviewReloadKey((key) => key + 1)}
-                      title="Actualizar preview"
-                      aria-label="Actualizar preview"
+                      title="Actualizar vista previa"
+                      aria-label="Actualizar vista previa"
                       className="rounded p-1 text-slate-500 hover:bg-white/[0.06] hover:text-white"
                     >
                       <RefreshCw size={12} />
@@ -2400,7 +2383,6 @@ export function WorkspaceCanvas({
                 <div className="min-h-0 flex-1 overflow-hidden bg-white">
                   {workspaceFiles.some((file) => file.path.replace(/\\/g, '/') === 'package.json') ? (
                     <WebContainerRunner
-                      key={workspaceFiles.find((file) => file.path.replace(/\\/g, '/') === 'package.json')?.id ?? workspaceFiles[0]?.id}
                       files={workspaceFiles}
                       projectName={githubRepo ? `${githubRepo.owner}/${githubRepo.repository}` : liveArtifact.name}
                     />
@@ -2410,16 +2392,18 @@ export function WorkspaceCanvas({
                       key={previewReloadKey}
                       srcDoc={previewDoc}
                       className="h-full w-full border-0"
-                      sandbox="allow-scripts allow-forms"
+                      ref={previewFrame}
+                    referrerPolicy="no-referrer"
+                    sandbox={liveArtifact.type === 'web' ? 'allow-scripts' : ''}
                     />
                   )}
                 </div>
                 <div className="max-h-28 shrink-0 overflow-auto border-t border-white/[0.07] bg-[#101116] px-3 py-2 font-mono text-[10px]">
                   <div className="mb-1.5 flex items-center gap-1.5 text-[9px] uppercase tracking-[0.14em] text-slate-500">
-                    <Terminal size={12} /> Terminal / Console
+                    <Terminal size={12} /> Terminal / Consola
                   </div>
                   {consoleLogs.length === 0 ? (
-                    <p className="text-slate-600">Preview listo. No hay logs todavía.</p>
+                    <p className="text-slate-600">Vista previa lista. Aún no hay registros.</p>
                   ) : (
                     <div className="space-y-1">
                       {consoleLogs.slice(-8).map((log) => (
@@ -2435,16 +2419,35 @@ export function WorkspaceCanvas({
           )}
 
           {workspacePanelTab === 'exports' && (
-            <div className="flex h-full flex-col justify-center gap-4 bg-[#0a0a0c] px-5 py-6 text-slate-200">
+            <div className="h-full overflow-y-auto bg-[#0a0a0c] px-5 py-5 text-slate-200">
+              <div className="mx-auto my-auto flex w-full max-w-2xl flex-col gap-4">
               <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
                 <div className="mb-3 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.2em] text-purple-300">
                   <FileText className="h-3.5 w-3.5" />
-                  {translate(language, 'workspace.exportTitle')}
+                  Exportar
                 </div>
                 <p className="mb-4 text-sm text-slate-400">
-                  {translate(language, 'workspace.exportDescription')}
+                  {liveArtifact.content.trim().split(/\s+/).filter(Boolean).length} palabras · {liveArtifact.content.length} caracteres
                 </p>
-                {exportStatus && <p role="status" className="mb-3 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs text-slate-300">{exportStatus}</p>}
+                <details className="mb-4 rounded-xl border border-white/10 text-sm text-violet-100">
+                  <summary className="cursor-pointer p-3">Crear desde una plantilla</summary>
+                  <div className="grid gap-2 p-2 pt-0 sm:grid-cols-2">
+                    {OFFICE_STARTERS.map((starter) => (
+                      <button type="button" key={starter.id} className="rounded-lg bg-violet-500/15 p-3 text-left hover:bg-violet-500/25"
+                        onClick={() => applyTemplate(starter)}>
+                        {starter.name}
+                      </button>
+                    ))}
+                  </div>
+                </details>
+                {exportNotice && (
+                  <p
+                    role="status"
+                    className="mb-4 rounded-lg border border-purple-400/20 bg-purple-500/10 px-3 py-2 text-xs leading-5 text-purple-100"
+                  >
+                    {exportNotice}
+                  </p>
+                )}
 
                 <div className="space-y-2">
                   <button
@@ -2453,15 +2456,17 @@ export function WorkspaceCanvas({
                     className="flex w-full items-center justify-center gap-2 rounded-xl border border-purple-500/30 bg-purple-500/10 px-4 py-2.5 text-sm font-medium text-purple-100 transition hover:bg-purple-500/20"
                   >
                     <Copy className="h-4 w-4" />
-                    {translate(language, copied ? 'workspace.copied' : 'workspace.copy')}
+                    {copied ? 'Copiado' : 'Copiar contenido'}
                   </button>
                   <button
                     type="button"
-                    onClick={handleExportPdf}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-white/10"
+                    onClick={() => void handleExportPdf()}
+                    disabled={isExportingPdf}
+                    aria-busy={isExportingPdf}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-white/10 disabled:cursor-wait disabled:opacity-60"
                   >
                     <Download className="h-4 w-4" />
-                    {translate(language, 'workspace.exportPdf')}
+                    {isExportingPdf ? 'Generando PDF…' : 'Exportar PDF'}
                   </button>
                   <button
                     type="button"
@@ -2469,15 +2474,7 @@ export function WorkspaceCanvas({
                     className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-white/10"
                   >
                     <Download className="h-4 w-4" />
-                    {translate(language, 'workspace.exportDocx')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleExportXlsx()}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-white/10"
-                  >
-                    <Download className="h-4 w-4" />
-                    {translate(language, 'workspace.exportXlsx')}
+                    Exportar Word (.docx)
                   </button>
                   <button
                     type="button"
@@ -2485,7 +2482,7 @@ export function WorkspaceCanvas({
                     className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-white/10"
                   >
                     <Download className="h-4 w-4" />
-                    {translate(language, 'workspace.exportHtml')}
+                    Exportar HTML
                   </button>
                   <button
                     type="button"
@@ -2493,7 +2490,15 @@ export function WorkspaceCanvas({
                     className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-white/10"
                   >
                     <Download className="h-4 w-4" />
-                    {translate(language, 'workspace.exportPptx')}
+                    Exportar PowerPoint
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleExportXlsx()}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-white/10"
+                  >
+                    <Download className="h-4 w-4" />
+                    Exportar Excel (.xlsx)
                   </button>
                   <button
                     type="button"
@@ -2501,27 +2506,36 @@ export function WorkspaceCanvas({
                     className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-white/10"
                   >
                     <Download className="h-4 w-4" />
-                    {translate(language, 'workspace.downloadFile')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleExportProjectZip()}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-white/10"
-                  >
-                    <Download className="h-4 w-4" />
-                    {translate(language, 'workspace.downloadZip')}
+                    Descargar archivo
                   </button>
                 </div>
               </div>
 
               <div className="rounded-2xl border border-white/10 bg-[#0d0d12] p-4">
-                <p className="mb-2 text-[10px] uppercase tracking-[0.2em] text-slate-500">Contenido</p>
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
+                  <span>Contenido</span>
+                  {!collaboration && history.versions.length > 1 && (
+                    <div className="flex items-center gap-2" aria-label="Historial de esta sesión">
+                      <button type="button" disabled={history.index === 0} onClick={() => handleVersionStep(-1)}
+                        className="rounded-lg border border-white/10 p-2.5 disabled:opacity-40" aria-label="Restaurar versión anterior">
+                        <ChevronLeft size={16} />
+                      </button>
+                      <span aria-live="polite">Versión {history.index + 1} de {history.versions.length}</span>
+                      <button type="button" disabled={history.index + 1 === history.versions.length} onClick={() => handleVersionStep(1)}
+                        className="rounded-lg border border-white/10 p-2.5 disabled:opacity-40" aria-label="Restaurar versión siguiente">
+                        <ChevronRight size={16} />
+                      </button>
+                    </div>
+                  )}
+                </div>
                 <textarea
+                  aria-label="Contenido que se exportará"
                   value={liveArtifact.content}
                   onChange={(event) => updateActiveFile(event.target.value)}
                   spellCheck={false}
-                  className="h-44 w-full resize-none rounded-xl border border-white/10 bg-[#0a0a0c] p-3 text-[12px] leading-6 text-slate-200 outline-none focus:border-purple-500/50"
+                  className="h-44 w-full resize-none rounded-xl border border-white/10 bg-[#0a0a0c] p-3 text-base sm:text-[12px] leading-6 text-slate-200 outline-none focus:border-purple-500/50"
                 />
+              </div>
               </div>
             </div>
           )}

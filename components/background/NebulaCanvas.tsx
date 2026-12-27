@@ -1,132 +1,189 @@
 "use client";
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
+import { useMounted } from '@/hooks/useMounted';
 
 interface Props {
   isListening?: boolean;
   isStreaming?: boolean;
 }
 
+type Orb = {
+  x: number;
+  y: number;
+  r: number;
+  color: string;
+  dx: number;
+  dy: number;
+  phase: number;
+};
+
+const ORBS: Orb[] = [
+  { x: 0.15, y: 0.3, r: 0.46, color: 'rgba(96,20,220,0.20)', dx: 0.08, dy: 0.05, phase: 0 },
+  { x: 0.85, y: 0.7, r: 0.42, color: 'rgba(30,90,230,0.16)', dx: -0.06, dy: 0.04, phase: 1.2 },
+  { x: 0.5, y: 0.9, r: 0.36, color: 'rgba(130,10,210,0.13)', dx: 0.04, dy: -0.07, phase: 2.4 },
+  { x: 0.7, y: 0.1, r: 0.3, color: 'rgba(0,130,255,0.11)', dx: -0.05, dy: 0.06, phase: 0.8 },
+  { x: 0.3, y: 0.8, r: 0.26, color: 'rgba(205,90,255,0.11)', dx: 0.07, dy: -0.04, phase: 1.8 },
+];
+
 export function NebulaCanvas({ isListening, isStreaming }: Props) {
-  const [isMounted, setIsMounted] = useState(false);
+  const isMounted = useMounted();
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const rafRef = useRef<number>(0);
-  const timeRef = useRef(0);
+  const stateRef = useRef({ isListening: false, isStreaming: false });
 
   useEffect(() => {
-    setIsMounted(true);
-  }, []);
+    stateRef.current = { isListening: Boolean(isListening), isStreaming: Boolean(isStreaming) };
+  }, [isListening, isStreaming]);
+
 
   useEffect(() => {
     if (!isMounted) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) return;
 
+    const reduceMotion =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    let raf = 0;
+    let lastPaint = 0;
+    let baseCanvas: HTMLCanvasElement | null = null;
+    const FRAME_MS = 1000 / 30; // 30fps is plenty for slow nebula drift
+
+    const buildBase = (W: number, H: number) => {
+      const base = document.createElement('canvas');
+      base.width = W;
+      base.height = H;
+      const bctx = base.getContext('2d');
+      if (!bctx) return null;
+      const grad = bctx.createLinearGradient(0, 0, W, H);
+      grad.addColorStop(0, '#050508');
+      grad.addColorStop(0.4, '#070512');
+      grad.addColorStop(0.7, '#060410');
+      grad.addColorStop(1, '#040308');
+      bctx.fillStyle = grad;
+      bctx.fillRect(0, 0, W, H);
+      return base;
+    };
+
     const resize = () => {
-      canvas.width = window.innerWidth;
-      canvas.height = window.innerHeight;
+      const W = window.innerWidth;
+      const H = window.innerHeight;
+      canvas.width = W;
+      canvas.height = H;
+      baseCanvas = buildBase(W, H);
     };
     resize();
-    window.addEventListener('resize', resize);
+    window.addEventListener('resize', resize, { passive: true });
 
-    const orbs: Array<{
-      x: number; y: number; r: number;
-      colorA: string; colorB: string;
-      dx: number; dy: number; phase: number;
-    }> = [
-      { x: 0.15, y: 0.3,  r: 0.45, colorA: 'rgba(76,0,180,0.18)',  colorB: 'rgba(0,0,0,0)',        dx: 0.00008, dy: 0.00005, phase: 0 },
-      { x: 0.85, y: 0.7,  r: 0.40, colorA: 'rgba(30,80,220,0.14)', colorB: 'rgba(0,0,0,0)',        dx:-0.00006, dy: 0.00004, phase: 1.2 },
-      { x: 0.5,  y: 0.9,  r: 0.35, colorA: 'rgba(120,0,200,0.12)', colorB: 'rgba(0,0,0,0)',        dx: 0.00004, dy:-0.00007, phase: 2.4 },
-      { x: 0.7,  y: 0.1,  r: 0.30, colorA: 'rgba(0,120,255,0.10)', colorB: 'rgba(0,0,0,0)',        dx:-0.00005, dy: 0.00006, phase: 0.8 },
-      { x: 0.3,  y: 0.8,  r: 0.25, colorA: 'rgba(200,80,255,0.10)',colorB: 'rgba(0,0,0,0)',        dx: 0.00007, dy:-0.00004, phase: 1.8 },
-    ];
-
-    const draw = (t: number) => {
-      timeRef.current = t;
+    const paint = (t: number) => {
       const W = canvas.width;
       const H = canvas.height;
-      const intensity = isListening ? 1.4 : isStreaming ? 1.2 : 1.0;
+      if (!W || !H) return;
+      const { isListening: listening, isStreaming: streaming } = stateRef.current;
+      const intensity = listening ? 1.35 : streaming ? 1.2 : 1.0;
 
-      ctx.clearRect(0, 0, W, H);
-
-      // Deep space base
-      const base = ctx.createLinearGradient(0, 0, W, H);
-      base.addColorStop(0, '#050508');
-      base.addColorStop(0.4, '#070512');
-      base.addColorStop(0.7, '#060410');
-      base.addColorStop(1, '#040308');
-      ctx.fillStyle = base;
-      ctx.fillRect(0, 0, W, H);
-
-      // Animated nebula orbs
-      for (const orb of orbs) {
-        const x = (orb.x + Math.sin(t * orb.dx * 1000 + orb.phase) * 0.08) * W;
-        const y = (orb.y + Math.cos(t * orb.dy * 1000 + orb.phase) * 0.06) * H;
-        const r = orb.r * Math.min(W, H) * intensity;
-        const pulse = 1 + Math.sin(t * 0.0006 + orb.phase) * 0.06;
-
-        const grad = ctx.createRadialGradient(x, y, 0, x, y, r * pulse);
-        grad.addColorStop(0, orb.colorA);
-        grad.addColorStop(1, orb.colorB);
-        ctx.fillStyle = grad;
+      if (baseCanvas && baseCanvas.width === W && baseCanvas.height === H) {
+        ctx.drawImage(baseCanvas, 0, 0);
+      } else {
+        ctx.fillStyle = '#05040c';
         ctx.fillRect(0, 0, W, H);
       }
 
+      // Animated nebula orbs — drawn as circular radial gradients (cheaper than full-screen fills)
+      const sec = t * 0.001;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (const orb of ORBS) {
+        const x = (orb.x + Math.sin(sec * orb.dx * 2 + orb.phase) * 0.07) * W;
+        const y = (orb.y + Math.cos(sec * orb.dy * 2 + orb.phase) * 0.05) * H;
+        const r = orb.r * Math.min(W, H) * intensity;
+        const pulse = 1 + Math.sin(sec * 0.4 + orb.phase) * 0.05;
+
+        const grad = ctx.createRadialGradient(x, y, 0, x, y, r * pulse);
+        grad.addColorStop(0, orb.color);
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(x, y, r * pulse, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
       // Aurora streaks
-      const auroraT = t * 0.0003;
+      const auroraT = sec * 0.18;
       for (let i = 0; i < 3; i++) {
-        const aX = W * (0.2 + i * 0.3 + Math.sin(auroraT + i * 1.2) * 0.1);
-        const aY1 = H * 0.0;
-        const aY2 = H * 0.6;
-        const aurora = ctx.createLinearGradient(aX, aY1, aX + 40, aY2);
+        const aX = W * (0.2 + i * 0.3 + Math.sin(auroraT + i * 1.2) * 0.09);
+        const aurora = ctx.createLinearGradient(aX, 0, aX + 40, H * 0.6);
         aurora.addColorStop(0, 'rgba(100,20,220,0)');
-        aurora.addColorStop(0.3, `rgba(${80 + i*30},${10 + i*15},${200 + i*20},${(0.04 + Math.sin(auroraT + i) * 0.02) * intensity})`);
+        aurora.addColorStop(
+          0.3,
+          `rgba(${90 + i * 30},${14 + i * 15},${205 + i * 20},${
+            (0.045 + Math.sin(auroraT + i) * 0.02) * intensity
+          })`,
+        );
         aurora.addColorStop(0.6, `rgba(30,60,200,${(0.03 + Math.sin(auroraT * 1.3 + i) * 0.015) * intensity})`);
         aurora.addColorStop(1, 'rgba(0,0,0,0)');
         ctx.fillStyle = aurora;
         ctx.beginPath();
-        const w = 80 + Math.sin(auroraT * 0.7 + i) * 30;
-        ctx.ellipse(aX, H * 0.3, w, H * 0.5, 0, 0, Math.PI * 2);
+        const w = 77 + Math.sin(auroraT * 0.7 + i) * 30;
+        ctx.ellipse(aX, H * 0.3, Math.abs(w), H * 0.5, 0, 0, Math.PI * 2);
         ctx.fill();
       }
 
       // Center glow — where Yosseling stands
       const centerGlow = ctx.createRadialGradient(W * 0.5, H * 0.55, 0, W * 0.5, H * 0.55, W * 0.3);
-      const glowAlpha = (0.06 + Math.sin(t * 0.0008) * 0.02) * intensity;
+      const glowAlpha = (0.06 + Math.sin(sec * 0.5) * 0.02) * intensity;
       centerGlow.addColorStop(0, `rgba(140,60,255,${glowAlpha})`);
       centerGlow.addColorStop(0.5, `rgba(80,30,180,${glowAlpha * 0.5})`);
       centerGlow.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = centerGlow;
-      ctx.fillRect(0, 0, W, H);
+      ctx.beginPath();
+      ctx.arc(W * 0.5, H * 0.55, W * 0.3, 0, Math.PI * 2);
+      ctx.fill();
 
       // Response pulse — light burst when Yosseling is answering
-      if (isStreaming) {
-        const pAlpha = 0.06 + Math.sin(t * 0.004) * 0.04;
-        const pulseR = ctx.createRadialGradient(W * 0.5, H * 0.4, 0, W * 0.5, H * 0.4, W * 0.25);
-        pulseR.addColorStop(0, `rgba(180,100,255,${pAlpha})`);
-        pulseR.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = pulseR;
-        ctx.fillRect(0, 0, W, H);
+      if (streaming) {
+        const pAlpha = 0.07 + Math.sin(sec * 2.2) * 0.045;
+        const pulse = ctx.createRadialGradient(W * 0.5, H * 0.4, 0, W * 0.5, H * 0.4, W * 0.25);
+        pulse.addColorStop(0, `rgba(180,100,255,${pAlpha})`);
+        pulse.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = pulse;
+        ctx.beginPath();
+        ctx.arc(W * 0.5, H * 0.4, W * 0.25, 0, Math.PI * 2);
+        ctx.fill();
       }
-
-      rafRef.current = requestAnimationFrame(draw);
+      ctx.restore();
     };
 
-    rafRef.current = requestAnimationFrame(draw);
+    const loop = (t: number) => {
+      if (!document.hidden && t - lastPaint >= FRAME_MS) {
+        lastPaint = t;
+        paint(t);
+      }
+      raf = requestAnimationFrame(loop);
+    };
+
+    if (reduceMotion) {
+      paint(0);
+    } else {
+      raf = requestAnimationFrame(loop);
+    }
+
     return () => {
-      cancelAnimationFrame(rafRef.current);
+      cancelAnimationFrame(raf);
       window.removeEventListener('resize', resize);
     };
-  }, [isListening, isMounted, isStreaming]);
+  }, [isMounted]);
 
   if (!isMounted) return null;
 
   return (
     <canvas
       ref={canvasRef}
-      className="absolute inset-0 w-full h-full"
+      aria-hidden="true"
+      className="absolute inset-0 h-full w-full"
       style={{ pointerEvents: 'none' }}
     />
   );

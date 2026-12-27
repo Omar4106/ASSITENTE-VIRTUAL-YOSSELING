@@ -23,6 +23,7 @@ interface ExtractedMedia {
   url: string;
   filename: string;
   format: 'mp4' | 'mp3';
+  note?: string;
 }
 
 const YOUTUBE_RE = /(?:youtube\.com\/(?:watch|shorts|embed)|youtu\.be\/)([\w-]{11})/i;
@@ -103,6 +104,7 @@ export function MediaDownloader({ url }: MediaDownloaderProps) {
         downloadUrl?: string;
         url?: string;
         filename?: string;
+        note?: string;
         error?: string;
       };
 
@@ -121,7 +123,7 @@ export function MediaDownloader({ url }: MediaDownloaderProps) {
         if (blobRes.ok) {
           const blob = await blobRes.blob();
           const blobUrl = URL.createObjectURL(blob);
-          setMedia({ url: blobUrl, filename, format });
+          setMedia({ url: blobUrl, filename, format, ...(data.note ? { note: data.note } : {}) });
           setState(format === 'mp4' ? 'ready-mp4' : 'ready-mp3');
           forceNativeDownload(blobUrl, filename);
           setTimeout(() => URL.revokeObjectURL(blobUrl), 120000);
@@ -131,7 +133,7 @@ export function MediaDownloader({ url }: MediaDownloaderProps) {
         // fall through to direct anchor
       }
 
-      setMedia({ url: downloadUrl, filename, format });
+      setMedia({ url: downloadUrl, filename, format, ...(data.note ? { note: data.note } : {}) });
       setState(format === 'mp4' ? 'ready-mp4' : 'ready-mp3');
       forceNativeDownload(downloadUrl, filename);
     } catch {
@@ -190,7 +192,7 @@ export function MediaDownloader({ url }: MediaDownloaderProps) {
             onClick={() => triggerNativeDownload('mp4')}
             disabled={isLoading}
             className={cn(
-              'flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium transition-all',
+              'flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium transition-colors',
               'bg-gradient-to-r from-orange-500/20 to-orange-600/10 border border-orange-500/40 text-orange-200',
               'hover:from-orange-500/30 hover:to-orange-600/20 hover:border-orange-400/60',
               isLoading && state === 'loading-mp4' && 'opacity-60 cursor-wait',
@@ -205,7 +207,7 @@ export function MediaDownloader({ url }: MediaDownloaderProps) {
             onClick={() => triggerNativeDownload('mp3')}
             disabled={isLoading}
             className={cn(
-              'flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium transition-all',
+              'flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium transition-colors',
               'bg-gradient-to-r from-purple-500/20 to-purple-600/10 border border-purple-500/40 text-purple-200',
               'hover:from-purple-500/30 hover:to-purple-600/20 hover:border-purple-400/60',
               isLoading && state === 'loading-mp3' && 'opacity-60 cursor-wait',
@@ -220,7 +222,7 @@ export function MediaDownloader({ url }: MediaDownloaderProps) {
             onClick={handleAnalyze}
             disabled={isLoading}
             className={cn(
-              'flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium transition-all',
+              'flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium transition-colors',
               'bg-gradient-to-r from-cyan-500/20 to-cyan-600/10 border border-cyan-500/40 text-cyan-200',
               'hover:from-cyan-500/30 hover:to-cyan-600/20 hover:border-cyan-400/60',
               isLoading && state === 'loading-analysis' && 'opacity-60 cursor-wait',
@@ -239,13 +241,17 @@ export function MediaDownloader({ url }: MediaDownloaderProps) {
                   : triggerNativeDownload(state === 'ready-mp4' ? 'mp4' : 'mp3')
               }
               disabled={isLoading}
-              className="flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium border border-white/10 text-[#B3B3B3] hover:text-white hover:bg-white/5 transition-all"
+              className="flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium border border-white/10 text-[#B3B3B3] hover:text-white hover:bg-white/5 transition-colors"
             >
               <RefreshCw size={14} />
               Reintentar
             </button>
           )}
         </div>
+
+        {media?.note && (
+          <p className="text-[10px] leading-relaxed text-amber-200/80">{media.note}</p>
+        )}
 
         {state === 'loading-mp4' && (
           <div className="flex items-center gap-2 text-[11px] text-orange-200">

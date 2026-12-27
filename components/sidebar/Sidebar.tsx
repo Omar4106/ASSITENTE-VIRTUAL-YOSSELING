@@ -1,15 +1,14 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { Plus, MessageSquare, Star, Pin, Share2, Brain, FileText, Image as ImageIcon, Printer, Settings, Keyboard, CircleHelp as HelpCircle, ChevronRight, Search, MoveHorizontal as MoreHorizontal, CreditCard as Edit2, Trash2, PinOff, Heart, X, User, Zap, Clock, Grid2X2, LogOut } from 'lucide-react';
 import { useAppStore } from '@/lib/store';
 import type { Chat, SidebarView } from '@/types';
 import { cn } from '@/lib/utils';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { createClient } from '@/lib/supabase/client';
-import type { AuthChangeEvent, Session } from '@supabase/supabase-js';
 
 const NAV_ITEMS: { id: SidebarView; icon: React.ReactNode; label: string }[] = [
   { id: 'chats', icon: <MessageSquare size={16} />, label: 'Chats' },
@@ -31,11 +30,30 @@ function ChatItem({ chat, isActive, mobileMode = false }: { chat: Chat; isActive
   const [showMenu, setShowMenu] = useState(false);
   const [isRenaming, setIsRenaming] = useState(false);
   const [newTitle, setNewTitle] = useState(chat.title);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!showMenu) return;
+    const handlePointer = (event: MouseEvent | TouchEvent) => {
+      if (!menuRef.current?.contains(event.target as Node)) setShowMenu(false);
+    };
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setShowMenu(false);
+    };
+    document.addEventListener('mousedown', handlePointer);
+    document.addEventListener('touchstart', handlePointer);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handlePointer);
+      document.removeEventListener('touchstart', handlePointer);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [showMenu]);
 
   return (
     <div
       className={cn(
-        'group relative flex items-center gap-2 px-3 py-2 rounded-lg cursor-pointer transition-all duration-150',
+        'group relative flex items-center gap-2 px-3 py-2 rounded-lg cursor-pointer transition-[background-color,color] duration-150',
         isActive
           ? 'bg-purple-500/20 text-white'
           : 'hover:bg-white/5 text-[#B3B3B3]'
@@ -80,22 +98,31 @@ function ChatItem({ chat, isActive, mobileMode = false }: { chat: Chat; isActive
         </div>
       )}
 
-      <div
-        className={cn(
-          'opacity-0 group-hover:opacity-100 transition-opacity',
-          showMenu && 'opacity-100'
-        )}
-        onClick={e => { e.stopPropagation(); setShowMenu(!showMenu); }}
-      >
-        <MoreHorizontal size={14} className="text-[#B3B3B3] hover:text-white" />
+      <div ref={menuRef} className="shrink-0">
+        <button
+          type="button"
+          aria-label={`Opciones de ${chat.title}`}
+          aria-haspopup="menu"
+          aria-expanded={showMenu}
+          className={cn(
+            'icon-btn inline-flex rounded-md p-1 text-[#B3B3B3] hover:bg-white/10 hover:text-white md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100',
+            showMenu && 'md:opacity-100 bg-white/10 text-white'
+          )}
+          onClick={e => { e.stopPropagation(); setShowMenu(!showMenu); }}
+        >
+          <MoreHorizontal size={14} />
+        </button>
       </div>
 
       <AnimatePresence>
         {showMenu && (
           <motion.div
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.95 }}
+            role="menu"
+            initial={{ opacity: 0, scale: 0.94, y: -4 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: -2 }}
+            transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+            style={{ transformOrigin: 'top right' }}
             className="absolute right-0 top-8 z-50 bg-[#1A1B26] border border-white/10 rounded-lg shadow-xl py-1 min-w-[160px]"
             onClick={e => e.stopPropagation()}
           >
@@ -144,9 +171,19 @@ export function Sidebar({ mobileMode = false, projects = [], onLoadProject }: { 
   } = useAppStore();
 
   const [collapsed, setCollapsed] = useState(false);
-  const [isSignedIn, setIsSignedIn] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const reduceMotion = useReducedMotion();
+
+  useEffect(() => {
+    const focusSearch = () => {
+      setCollapsed(false);
+      window.setTimeout(() => searchRef.current?.focus(), 80);
+    };
+    window.addEventListener('yosseling:focus-search', focusSearch);
+    return () => window.removeEventListener('yosseling:focus-search', focusSearch);
+  }, []);
 
   const handleSignOut = async () => {
     if (signingOut) return;
@@ -165,21 +202,6 @@ export function Sidebar({ mobileMode = false, projects = [], onLoadProject }: { 
       setSigningOut(false);
     }
   };
-
-  useEffect(() => {
-    let active = true;
-    const supabase = createClient();
-    void supabase.auth.getUser().then(({ data }: { data: { user: { id: string } | null } }) => {
-      if (active) setIsSignedIn(Boolean(data.user));
-    });
-    const { data: subscription } = supabase.auth.onAuthStateChange((_event: AuthChangeEvent, session: Session | null) => {
-      if (active) setIsSignedIn(Boolean(session?.user));
-    });
-    return () => {
-      active = false;
-      subscription.subscription.unsubscribe();
-    };
-  }, []);
 
   const PANEL_VIEWS = ['memory', 'settings', 'help', 'shortcuts', 'gallery'];
 
@@ -211,8 +233,8 @@ export function Sidebar({ mobileMode = false, projects = [], onLoadProject }: { 
     <motion.aside
       initial={false}
       animate={{ width: collapsed ? 60 : 260 }}
-      transition={{ type: 'spring', stiffness: 300, damping: 30 }}
-      className="flex flex-col h-full bg-[#111218] border-r border-white/[0.06] relative overflow-hidden"
+      transition={reduceMotion ? { duration: 0 } : { duration: 0.24, ease: [0.23, 1, 0.32, 1] }}
+      className="app-sidebar flex flex-col h-full relative overflow-hidden"
     >
       {/* Logo */}
       <div className={cn('flex items-center gap-3 px-4 py-4 border-b border-white/[0.06]', collapsed && 'px-3 justify-center')}>
@@ -237,12 +259,19 @@ export function Sidebar({ mobileMode = false, projects = [], onLoadProject }: { 
           )}
         </AnimatePresence>
         <button
+          type="button"
           onClick={() => setCollapsed(!collapsed)}
-          className="text-[#B3B3B3] hover:text-white transition-colors ml-auto"
+          aria-label={collapsed ? 'Expandir barra lateral' : 'Contraer barra lateral'}
+          aria-expanded={!collapsed}
+          className="icon-btn rounded-md p-1 text-[#B3B3B3] hover:bg-white/5 hover:text-white ml-auto"
         >
-          <motion.div animate={{ rotate: collapsed ? 0 : 180 }}>
+          <motion.span
+            className="flex"
+            animate={{ rotate: collapsed ? 0 : 180 }}
+            transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
+          >
             <ChevronRight size={16} />
-          </motion.div>
+          </motion.span>
         </button>
       </div>
 
@@ -252,11 +281,10 @@ export function Sidebar({ mobileMode = false, projects = [], onLoadProject }: { 
           <Tooltip>
             <TooltipTrigger asChild>
               <motion.button
-                whileHover={{ scale: 1.02 }}
-                whileTap={{ scale: 0.98 }}
+                type="button"
                 onClick={handleNewChat}
                 className={cn(
-                  'w-full flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm font-medium transition-all',
+                  'pressable w-full flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm font-medium',
                   'bg-gradient-to-r from-purple-600 to-purple-500 hover:from-purple-500 hover:to-purple-400',
                   'text-white shadow-lg shadow-purple-500/20',
                   collapsed && 'justify-center px-2'
@@ -283,11 +311,19 @@ export function Sidebar({ mobileMode = false, projects = [], onLoadProject }: { 
             <div className="relative">
               <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#B3B3B3]" />
               <input
-                type="text"
-                placeholder="Buscar chats..."
+                ref={searchRef}
+                type="search"
+                aria-label="Buscar conversaciones"
+                placeholder="Buscar chats... (Ctrl+/)"
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
-                className="w-full bg-white/5 border border-white/[0.06] rounded-lg pl-8 pr-3 py-1.5 text-xs text-white placeholder-[#B3B3B3]/50 outline-none focus:border-purple-500/50 transition-colors"
+                onKeyDown={e => {
+                  if (e.key === 'Escape') {
+                    setSearchQuery('');
+                    e.currentTarget.blur();
+                  }
+                }}
+                className="w-full bg-white/5 border border-white/[0.06] rounded-lg pl-8 pr-3 py-1.5 text-xs text-white placeholder-[#B3B3B3]/50 outline-none focus:border-purple-500/50 transition-colors [color-scheme:dark]"
               />
             </div>
           </motion.div>
@@ -301,9 +337,11 @@ export function Sidebar({ mobileMode = false, projects = [], onLoadProject }: { 
             <Tooltip key={item.id}>
               <TooltipTrigger asChild>
                 <button
+                  type="button"
                   onClick={() => handleNavSelect(item.id)}
+                  aria-current={sidebarView === item.id ? 'page' : undefined}
                   className={cn(
-                    'w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-all',
+                    'pressable w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm',
                     sidebarView === item.id
                       ? 'bg-purple-500/15 text-purple-300'
                       : 'text-[#B3B3B3] hover:bg-white/5 hover:text-white',
@@ -347,9 +385,11 @@ export function Sidebar({ mobileMode = false, projects = [], onLoadProject }: { 
             <Tooltip key={item.id}>
               <TooltipTrigger asChild>
                 <button
+                  type="button"
                   onClick={() => handleNavSelect(item.id)}
+                  aria-current={sidebarView === item.id ? 'page' : undefined}
                   className={cn(
-                    'w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-all',
+                    'pressable w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm',
                     sidebarView === item.id
                       ? 'bg-purple-500/15 text-purple-300'
                       : 'text-[#B3B3B3] hover:bg-white/5 hover:text-white',
@@ -420,7 +460,7 @@ export function Sidebar({ mobileMode = false, projects = [], onLoadProject }: { 
                 <button
                   type="button"
                   onClick={() => setShowUserMenu((value) => !value)}
-                  className="rounded-md p-1.5 text-white/50 transition hover:bg-white/10 hover:text-white"
+                  className="icon-btn rounded-md p-1.5 text-white/50 hover:bg-white/10 hover:text-white"
                   aria-label="Abrir menú de cuenta"
                   aria-expanded={showUserMenu}
                 >
@@ -428,28 +468,37 @@ export function Sidebar({ mobileMode = false, projects = [], onLoadProject }: { 
                 </button>
               )}
             </div>
-            {authUser && showUserMenu && (
-              <div className="absolute bottom-full left-0 right-0 z-50 mb-1 overflow-hidden rounded-lg border border-white/10 bg-[#151620] shadow-xl">
-                <button
-                  type="button"
-                  onClick={handleSignOut}
-                  disabled={signingOut}
-                  className="flex w-full items-center gap-2 px-3 py-2 text-xs text-red-300 transition hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-60"
+            <AnimatePresence>
+              {authUser && showUserMenu && (
+                <motion.div
+                  initial={{ opacity: 0, y: 6, scale: 0.97 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 6, scale: 0.97 }}
+                  transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+                  style={{ transformOrigin: 'bottom center' }}
+                  className="absolute bottom-full left-0 right-0 z-50 mb-1 overflow-hidden rounded-lg border border-white/10 bg-[#151620] shadow-xl"
                 >
-                  <LogOut size={13} />
-                  {signingOut ? 'Cerrando sesión...' : 'Cerrar sesión'}
-                </button>
-              </div>
-            )}
+                  <button
+                    type="button"
+                    onClick={handleSignOut}
+                    disabled={signingOut}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-xs text-red-300 transition-colors hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    <LogOut size={13} />
+                    {signingOut ? 'Cerrando sesión...' : 'Cerrar sesión'}
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
             </div>
             {!authUser && (
               <button
                 type="button"
                 onClick={() => window.location.assign('/login?next=/')}
-                className="flex w-full items-center justify-center gap-2 rounded-lg border border-purple-400/25 bg-purple-500/[0.08] py-2 text-[11px] font-medium text-purple-200 hover:border-purple-400/40 hover:bg-purple-500/15"
+                className="pressable flex w-full items-center justify-center gap-2 rounded-lg border border-purple-400/25 bg-purple-500/[0.08] py-2 text-[11px] font-medium text-purple-200 hover:border-purple-400/40 hover:bg-purple-500/15"
               >
                 <User size={12} />
-                Iniciar sesión
+                Iniciar sesión (opcional)
               </button>
             )}
             <div className="flex items-center gap-2 px-2 py-1 rounded-lg bg-white/5">

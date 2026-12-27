@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import Link from 'next/link';
+import { preparePrivateSpace } from '@/lib/supabase/guest';
 import { WorkspaceCanvas } from '@/components/workspace/WorkspaceCanvas';
 import { useAppStore } from '@/lib/store';
 import type { WorkspaceLanguage } from '@/types';
@@ -41,6 +41,8 @@ export function WorkspaceCollaborationEntry({ inviteId }: { inviteId: string }) 
     const controller = new AbortController();
     void (async () => {
       try {
+        await preparePrivateSpace();
+        if (controller.signal.aborted) return;
         const response = await fetch('/api/workspace/collaborate/join', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -94,15 +96,14 @@ export function WorkspaceCollaborationEntry({ inviteId }: { inviteId: string }) 
     return <main className="flex min-h-screen items-center justify-center bg-[#0a0a0c] text-sm text-purple-200">Abriendo espacio colaborativo…</main>;
   }
   if (error || !collaboration || !artifact) {
-    const loginUrl = `/login?next=${encodeURIComponent(`/collab/${inviteId}`)}`;
     return (
       <main className="flex min-h-screen items-center justify-center bg-[#0a0a0c] p-6 text-slate-100">
         <section className="max-w-lg rounded-2xl border border-white/10 bg-[#0d0d12] p-6">
           <h1 className="text-lg font-semibold">No se pudo abrir la colaboración</h1>
           <p role="alert" className="mt-2 text-sm text-red-200">{error || 'La invitación ya no está disponible.'}</p>
-          <Link href={loginUrl} className="mt-5 inline-flex rounded-xl bg-purple-600 px-4 py-2 text-sm text-white hover:bg-purple-500">
-            Iniciar sesión e intentarlo de nuevo
-          </Link>
+          <button type="button" onClick={() => window.location.reload()} className="mt-5 inline-flex rounded-xl bg-purple-600 px-4 py-2 text-sm text-white hover:bg-purple-500">
+            Reintentar
+          </button>
         </section>
       </main>
     );

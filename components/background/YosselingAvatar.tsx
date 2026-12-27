@@ -51,12 +51,9 @@ export function YosselingAvatar({ isListening, isStreaming, isSpeaking, getMouse
 
   // Smile when streaming
   useEffect(() => {
-    if (isStreaming || isSpeaking) {
-      setSmileActive(true);
-    } else {
-      const t = setTimeout(() => setSmileActive(false), 800);
-      return () => clearTimeout(t);
-    }
+    const active = isStreaming || isSpeaking;
+    const timer = setTimeout(() => setSmileActive(active), active ? 0 : 800);
+    return () => clearTimeout(timer);
   }, [isStreaming, isSpeaking]);
 
   // Subtle head tilt cycle

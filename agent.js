@@ -1,8 +1,13 @@
 ﻿const fs = require('fs');
 const path = require('path');
 
-const API_URL = process.env.FREELLMAPI_BASE_URL || 'http://localhost:3001/v1/chat/completions';
-const API_KEY = process.env.FREELLMAPI_KEY || 'freellmapi-b537182da0b60777fb306fcc6ac138a20049b35e8b5905ef';
+const API_URL = process.env.FREELLMAPI_BASE_URL || 'http://localhost:8080/v1/chat/completions';
+const API_KEY = process.env.FREELLMAPI_KEY;
+
+if (!API_KEY) {
+    console.error('⚠️  Error: FREELLMAPI_KEY no está configurada. Setea la variable de entorno antes de ejecutar.');
+    process.exit(1);
+}
 
 async function callLLM(messages) {
     const response = await fetch(API_URL, {

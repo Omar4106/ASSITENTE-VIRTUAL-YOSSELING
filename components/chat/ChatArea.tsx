@@ -3,35 +3,31 @@
 import { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Sparkles } from 'lucide-react';
+import {
+  ArrowDown, Search, Loader2, Globe,
+} from 'lucide-react';
 import { useAppStore, useActiveChat } from '@/lib/store';
+import { translate } from '@/lib/i18n';
+import { Welcome } from './Welcome';
 import { MessageBubble } from './MessageBubble';
 import { InputBar } from './InputBar';
 import { useVoice } from '@/hooks/useVoice';
 import { useFileUpload } from '@/hooks/useFileUpload';
 import { VoicePlayer } from './VoicePlayer';
 import { useAppStore as useAppStoreForSettings } from '@/lib/store';
-import { translate } from '@/lib/i18n';
+import { AgentPanel } from '@/components/agent/AgentPanel';
 
-const QUICK_ACTIONS = [
-  { translation: 'chat.quickImage', promptEs: 'Genera una imagen de ', promptEn: 'Generate an image of ' },
-  { translation: 'chat.quickListen', promptEs: '', promptEn: '' },
-  { translation: 'chat.quickAnalyze', promptEs: 'Analiza este documento: ', promptEn: 'Analyze this document: ' },
-  { translation: 'chat.quickPrint', promptEs: 'Prepara el siguiente texto para imprimir: ', promptEn: 'Prepare the following text for printing: ' },
-  { translation: 'chat.quickSummarize', promptEs: 'Resume el siguiente texto: ', promptEn: 'Summarize the following text: ' },
-  { translation: 'chat.quickCode', promptEs: 'Escribe el código para: ', promptEn: 'Write code for: ' },
-  { translation: 'chat.quickOcr', promptEs: 'Extrae el texto de esta imagen: ', promptEn: 'Extract the text from this image: ' },
-  { translation: 'chat.quickTranslate', promptEs: 'Traduce al español: ', promptEn: 'Translate to English: ' },
-] as const;
+const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1];
 
 export function ChatArea() {
-  const { activeChatId, isStreaming, sendMessage } = useAppStore();
-  const language = useAppStore((state) => state.settings.language);
+  const { activeChatId, isStreaming, searchEngine, setIsWebExplorerOpen } = useAppStore();
+  const language = useAppStore(state => state.settings.language);
   const activeChat = useActiveChat();
   const { speak, stopSpeaking, pauseSpeaking, resumeSpeaking, seek, skipBy, toggleMute, isMuted, voiceState } = useVoice();
   const { processFiles, isProcessing, processingName } = useFileUpload();
   const personality = useAppStoreForSettings(s => s.settings.personality);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const [showScrollDown, setShowScrollDown] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const wasStreamingRef = useRef(false);
@@ -42,7 +38,9 @@ export function ChatArea() {
     if (!container) return;
     const handleScroll = () => {
       const { scrollTop, scrollHeight, clientHeight } = container;
-      isPinnedRef.current = scrollHeight - scrollTop - clientHeight < 80;
+      const distance = scrollHeight - scrollTop - clientHeight;
+      isPinnedRef.current = distance < 80;
+      setShowScrollDown(distance > 160);
     };
     container.addEventListener('scroll', handleScroll, { passive: true });
     return () => container.removeEventListener('scroll', handleScroll);
@@ -82,6 +80,11 @@ export function ChatArea() {
     if (event.dataTransfer.files.length > 0) await processFiles(event.dataTransfer.files);
   };
 
+  const scrollToBottom = () => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    setShowScrollDown(false);
+  };
+
   return (
     <div
       className="relative flex flex-col h-full overflow-hidden"
@@ -89,95 +92,49 @@ export function ChatArea() {
       onDragLeave={event => { if (event.currentTarget === event.target) setIsDraggingFiles(false); }}
       onDrop={handleDrop}
     >
-      {isDraggingFiles && (
-        <div className="pointer-events-none absolute inset-3 z-20 flex items-center justify-center rounded-2xl border-2 border-dashed border-cyan-300/60 bg-cyan-950/60 text-sm font-medium text-cyan-100 backdrop-blur-sm">
-          {translate(language, 'chat.dragDrop')}
-        </div>
-      )}
-      {isProcessing && (
-        <div className="pointer-events-none absolute left-1/2 top-4 z-20 -translate-x-1/2 rounded-full border border-cyan-300/20 bg-cyan-950/80 px-4 py-2 text-xs text-cyan-100 shadow-lg">
-          {translate(language, 'chat.extracting')}{processingName ? `: ${processingName}` : '...'}
-        </div>
-      )}
+      <AnimatePresence>
+        {isDraggingFiles && (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.98 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.98 }}
+            transition={{ duration: 0.16, ease: EASE_OUT }}
+            className="pointer-events-none absolute inset-3 z-20 flex items-center justify-center rounded-2xl border-2 border-dashed border-cyan-300/60 bg-cyan-950/60 text-sm font-medium text-cyan-100 backdrop-blur-sm"
+          >
+            Suelta tus archivos para que Yosseling los analice
+          </motion.div>
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {isProcessing && (
+          <motion.div
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.18, ease: EASE_OUT }}
+            className="pointer-events-none absolute left-1/2 top-4 z-20 -translate-x-1/2 rounded-full border border-cyan-300/20 bg-cyan-950/80 px-4 py-2 text-xs text-cyan-100 shadow-lg"
+          >
+            {translate(language, 'chat.extracting')}{processingName ? `: ${processingName}` : '...'}
+          </motion.div>
+        )}
+      </AnimatePresence>
       {/* Messages area */}
-      <div ref={containerRef} className="flex-1 overflow-y-auto">
+      <div className="relative flex-1 min-h-0">
+      <div ref={containerRef} className="h-full overflow-y-auto">
         <AnimatePresence mode="wait">
           {!hasMessages ? (
             <motion.div
               key="welcome"
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -20 }}
-              transition={{ duration: 0.4 }}
-              className="flex flex-col items-center justify-center h-full px-6 py-12 text-center"
+              className="welcome-wrap"
             >
-              {/* Avatar */}
-              <motion.div
-                initial={{ scale: 0.8, opacity: 0 }}
-                animate={{ scale: 1, opacity: 1 }}
-                transition={{ delay: 0.1, type: 'spring', stiffness: 200 }}
-                className="relative mb-6"
-              >
-                <div className="w-24 h-24 rounded-full overflow-hidden border-2 border-purple-500/40 shadow-2xl shadow-purple-500/20">
-                  <Image
-                    src="/assets/images/logo_de_yosseling_sin_fondo_.png"
-                    alt="Yosseling"
-                    width={96}
-                    height={96}
-                    className="object-cover w-full h-full"
-                  />
-                </div>
-                <motion.div
-                  animate={{ scale: [1, 1.15, 1] }}
-                  transition={{ duration: 2, repeat: Infinity, ease: 'easeInOut' }}
-                  className="absolute inset-0 rounded-full border border-purple-500/20"
-                />
-              </motion.div>
-
-              <motion.div
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.2 }}
-              >
-                <h2 className="text-2xl font-bold text-white mb-2">
-                  {translate(language, 'chat.greeting')} <span className="gradient-text">Yosseling</span> <Sparkles className="inline w-5 h-5 text-yellow-400" />
-                </h2>
-                <p className="text-[#B3B3B3] text-sm mb-8 max-w-md">
-                  {translate(language, 'chat.welcome')} 💜
-                </p>
-              </motion.div>
-
-              {/* Quick actions */}
-              <motion.div
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.3 }}
-                className="grid grid-cols-2 sm:grid-cols-4 gap-2 max-w-2xl w-full"
-              >
-                {QUICK_ACTIONS.map((action, i) => (
-                  <motion.button
-                    key={action.translation}
-                    initial={{ opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: 0.3 + i * 0.05 }}
-                    whileHover={{ scale: 1.03, y: -2 }}
-                    whileTap={{ scale: 0.97 }}
-                    onClick={() => {
-                      const prompt = language === 'en' ? action.promptEn : action.promptEs;
-                      if (prompt) sendMessage(prompt);
-                    }}
-                    className="px-3 py-2.5 rounded-xl bg-[#171923] border border-white/[0.06] text-xs text-[#B3B3B3] hover:text-white hover:border-purple-500/30 hover:bg-purple-500/10 transition-all text-center"
-                  >
-                    {translate(language, action.translation)}
-                  </motion.button>
-                ))}
-              </motion.div>
+              <Welcome />
             </motion.div>
           ) : (
             <motion.div
               key="messages"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
+              transition={{ duration: 0.2 }}
               className="py-4"
             >
               {activeChat?.messages.map(msg => (
@@ -193,13 +150,14 @@ export function ChatArea() {
               <AnimatePresence>
                 {isStreaming && (() => {
                   const lastAssistant = [...(activeChat?.messages ?? [])].reverse().find(m => m.role === 'assistant');
-                  const hasContent = lastAssistant && (lastAssistant.content || lastAssistant.reasoning || lastAssistant.isImageGenerating);
+                  const hasContent = lastAssistant && (lastAssistant.content || lastAssistant.reasoning);
                   return !hasContent;
                 })() && (
                   <motion.div
-                    initial={{ opacity: 0, y: 10 }}
+                    initial={{ opacity: 0, y: 8 }}
                     animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -10 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    transition={{ duration: 0.18, ease: EASE_OUT }}
                     className="flex items-center gap-3 px-4 py-2"
                   >
                     <div className="w-8 h-8 rounded-full overflow-hidden border border-purple-500/30">
@@ -216,8 +174,8 @@ export function ChatArea() {
                         <motion.div
                           key={i}
                           className="w-1.5 h-1.5 rounded-full bg-purple-400"
-                          animate={{ y: [0, -4, 0] }}
-                          transition={{ duration: 0.6, repeat: Infinity, delay: i * 0.15 }}
+                          animate={{ y: [0, -4, 0], opacity: [0.5, 1, 0.5] }}
+                          transition={{ duration: 0.6, repeat: Infinity, delay: i * 0.12, ease: 'easeInOut' }}
                         />
                       ))}
                     </div>
@@ -230,6 +188,52 @@ export function ChatArea() {
           )}
         </AnimatePresence>
       </div>
+
+      {/* Scroll to bottom */}
+      <AnimatePresence>
+        {showScrollDown && hasMessages && (
+          <motion.button
+            type="button"
+            initial={{ opacity: 0, y: 8, scale: 0.9 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 8, scale: 0.9 }}
+            transition={{ duration: 0.16, ease: EASE_OUT }}
+            onClick={scrollToBottom}
+            aria-label="Ir al último mensaje"
+            className="icon-btn absolute bottom-3 right-4 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-purple-400/25 bg-[#141224]/90 text-purple-200 shadow-lg shadow-black/40 backdrop-blur-md hover:bg-purple-500/20 hover:text-white"
+          >
+            <ArrowDown size={16} />
+          </motion.button>
+        )}
+      </AnimatePresence>
+      </div>
+
+      {/* Estado de búsqueda web en tiempo real */}
+      {searchEngine.query && (
+        <div className="px-3 sm:px-4">
+          <button
+            type="button"
+            onClick={() => setIsWebExplorerOpen(true)}
+            className="mb-2 flex w-full items-center gap-2 rounded-xl border border-cyan-300/15 bg-cyan-400/[0.05] px-3 py-2 text-left text-[11px] text-cyan-100/85 transition-colors hover:border-cyan-300/30 hover:bg-cyan-400/[0.09]"
+          >
+            {searchEngine.loading
+              ? <Loader2 size={13} className="shrink-0 animate-spin text-cyan-200" />
+              : <Search size={13} className="shrink-0 text-cyan-200" />}
+            <span className="min-w-0 flex-1 truncate">
+              {searchEngine.loading
+                ? <>Buscando en internet: <span className="text-white/90">“{searchEngine.query}”</span>…</>
+                : searchEngine.error
+                  ? <>Búsqueda web: <span className="text-amber-200/90">{searchEngine.error}</span></>
+                  : <>Búsqueda web: <span className="text-white/90">“{searchEngine.query}”</span> · {searchEngine.results.length} resultado{searchEngine.results.length === 1 ? '' : 's'}</>}
+            </span>
+            <span className="inline-flex shrink-0 items-center gap-1 text-[10px] text-cyan-200/70">
+              <Globe size={11} /> Ver
+            </span>
+          </button>
+        </div>
+      )}
+
+      <AgentPanel />
 
       {/* Input */}
       <InputBar />

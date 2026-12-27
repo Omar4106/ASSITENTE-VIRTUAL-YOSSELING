@@ -1,8 +1,8 @@
-'use client';
+﻿'use client';
 
 import dynamic from 'next/dynamic';
-import { useEffect, useCallback, useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { useEffect, useCallback, useMemo, useState } from 'react';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { useAppStore } from '@/lib/store';
 import { Sidebar } from '@/components/sidebar/Sidebar';
 import { ChatArea } from '@/components/chat/ChatArea';
@@ -78,10 +78,10 @@ function inferArtifactKind(content: string, pathHint?: string): { type: 'documen
 }
 
 export default function Home() {
+  const reduceMotion = useReducedMotion();
   const [isMounted, setIsMounted] = useState(false);
   const [isToolsOpen, setIsToolsOpen] = useState(false);
   const [hasOpenedTools, setHasOpenedTools] = useState(false);
-  const [projects, setProjects] = useState<ProjectArtifact[]>([]);
   const [currentArtifact, setCurrentArtifact] = useState<ProjectArtifact | null>(null);
   const [chatCollapsed, setChatCollapsed] = useState(false);
   const [isFullIdeMode, setIsFullIdeMode] = useState(false);
@@ -117,76 +117,48 @@ export default function Home() {
         : 'markdown',
     };
     setCurrentArtifact(selectedProject);
-    setWorkspacePanelTab(selectedProject.type === 'web' ? 'preview' : 'preview');
+    useAppStore.getState().setActiveWorkspaceFile(selectedProject.id);
+    setWorkspacePanelTab('preview');
     setIsWorkspaceOpen(true);
   }, [setIsWorkspaceOpen, setWorkspacePanelTab]);
 
-  useEffect(() => {
-    if (!workspaceFiles.length) return;
-    const latest = [...workspaceFiles].sort((a, b) => b.updatedAt - a.updatedAt)[0];
-    const artifactMeta = inferArtifactKind(latest.content, latest.path);
-    const nextProject: ProjectArtifact = {
-      id: latest.id,
-      name: latest.path.split('/').pop() ?? 'artifact',
-      type: artifactMeta.type,
-      content: latest.content,
-      language: artifactMeta.language,
-      path: artifactMeta.path,
-      createdAt: latest.createdAt,
-      updatedAt: latest.updatedAt,
-    };
+  const projects = useMemo<ProjectArtifact[]>(() =>
+    [...workspaceFiles].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 8).map(file => ({
+      id: file.id,
+      name: file.path.split('/').pop() || 'Documento',
+      content: file.content,
+      createdAt: file.createdAt,
+      updatedAt: file.updatedAt,
+      ...inferArtifactKind(file.content, file.path),
+    })), [workspaceFiles]);
 
-    setCurrentArtifact((previous) => {
-      if (!previous || previous.id !== nextProject.id || previous.content !== nextProject.content) {
-        return nextProject;
-      }
-      return previous;
-    });
-
-    setProjects((previous) => {
-      const filtered = previous.filter((project) => project.id !== nextProject.id);
-      return [nextProject, ...filtered].slice(0, 8);
-    });
-  }, [workspaceFiles]);
-
-  useEffect(() => {
-    if (isWorkspaceOpen) return;
-    setChatCollapsed(false);
-    setIsFullIdeMode(false);
-  }, [isWorkspaceOpen]);
-
-  useEffect(() => {
-    let cancelled = false;
-    const fallbackTimer = window.setTimeout(() => {
-      if (!cancelled) setIsMounted(true);
-    }, 2500);
-
-    try {
-      const initialization = Promise.race([
-        initStore(),
-        new Promise<void>((resolve) => {
-          window.setTimeout(resolve, 2500);
-        }),
-      ]);
-
-      void initialization
-        .then(() => {
-          if (!cancelled) setIsMounted(true);
-        })
-        .catch((error: unknown) => {
-          console.error('[Yosseling] Failed to initialize local store:', error);
-          if (!cancelled) setIsMounted(true);
-        });
-    } catch (error: unknown) {
-      console.error('[Yosseling] Failed to start local store initialization:', error);
-      if (!cancelled) setIsMounted(true);
+  // Do not replace the current editor with another tab just because a file autosaved.
+  useEffect(() => useAppStore.subscribe((state, previous) => {
+    if (!state.isWorkspaceOpen && previous.isWorkspaceOpen) {
+      setChatCollapsed(false);
+      setIsFullIdeMode(false);
     }
+    if (state.activeWorkspaceFile !== previous.activeWorkspaceFile) {
+      setCurrentArtifact(null);
+    }
+  }), []);
 
+  useEffect(() => {
+    const wide = window.matchMedia('(min-width: 768px)');
+    const adaptSidebar = () => setSidebarOpen(wide.matches);
+    wide.addEventListener('change', adaptSidebar);
+    let cancelled = false;
+    const show = () => { if (!cancelled) setIsMounted(true); };
+    const fallbackTimer = window.setTimeout(show, 3000);
+    void initStore()
+      .catch(() => console.error('[Yosseling] No se pudo cargar el almacenamiento local.'))
+      .finally(show);
     return () => {
       cancelled = true;
       window.clearTimeout(fallbackTimer);
+      wide.removeEventListener('change', adaptSidebar);
     };
-  }, [initStore]);
+  }, [initStore, setSidebarOpen]);
 
   // Apply theme, font size, and language to the DOM instantly when settings change.
   useEffect(() => {
@@ -234,7 +206,7 @@ export default function Home() {
           </div>
         ) : (
           <ClientOnly>
-        {/* ── Desktop sidebar (inline) ─────────────────────────────── */}
+        {/* ÔöÇÔöÇ Desktop sidebar (inline) ÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇ */}
         <AnimatePresence mode="wait">
           {sidebarOpen && !shouldShowWorkspace && (
             <motion.div
@@ -282,7 +254,7 @@ export default function Home() {
           )}
         </AnimatePresence>
 
-        {/* ── Mobile sidebar (slide-in overlay) ────────────────────── */}
+        {/* ÔöÇÔöÇ Mobile sidebar (slide-in overlay) ÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇ */}
         <AnimatePresence>
           {sidebarOpen && !shouldShowWorkspace && (
             <>
@@ -317,7 +289,7 @@ export default function Home() {
           )}
         </AnimatePresence>
 
-        {/* ── Mobile panel overlay (settings/memory/help) ──────────── */}
+        {/* ÔöÇÔöÇ Mobile panel overlay (settings/memory/help) ÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇ */}
         <AnimatePresence>
           {sidebarOpen && isPanelView && (
             <>
@@ -365,7 +337,7 @@ export default function Home() {
           )}
         </AnimatePresence>
 
-        {/* ── Center content ───────────────────────────────────────── */}
+        {/* ÔöÇÔöÇ Center content ÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇ */}
         <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
           <div
             style={{
@@ -388,7 +360,7 @@ export default function Home() {
             {/* Chat Area */}
             {!(shouldShowWorkspace && chatCollapsed) && (
               <div
-                className={`relative h-full min-w-0 overflow-hidden transition-all duration-300 ease-in-out ${
+                className={`relative h-full min-w-0 overflow-hidden ${
                   shouldShowWorkspace ? 'w-full md:w-[28%]' : 'w-full'
                 }`}
               >
@@ -411,11 +383,13 @@ export default function Home() {
               {shouldShowWorkspace && (
                 <motion.aside
                   key="workspace-panel"
-                  initial={{ opacity: 0, x: 24, width: 0 }}
-                  animate={{ opacity: 1, x: 0, width: chatCollapsed ? '100%' : '72%' }}
-                  exit={{ opacity: 0, x: 24, width: 0 }}
-                  transition={{ duration: 0.3, ease: 'easeInOut' }}
-                  className="absolute inset-0 z-30 flex min-h-0 flex-col border-l border-white/10 bg-[#090b12]/90 backdrop-blur-xl transition-all duration-300 ease-in-out max-md:!w-full md:relative md:inset-auto md:z-auto"
+                  initial={reduceMotion ? { opacity: 0 } : { opacity: 0, x: 24 }}
+                  animate={reduceMotion ? { opacity: 1 } : { opacity: 1, x: 0 }}
+                  exit={reduceMotion ? { opacity: 0 } : { opacity: 0, x: 24 }}
+                  transition={reduceMotion
+                    ? { duration: 0.01 }
+                    : { duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
+                  className="absolute inset-0 z-30 flex min-h-0 flex-col border-l border-white/10 bg-[#090b12]/90 backdrop-blur-xl max-md:!w-full md:relative md:inset-auto md:z-auto"
                   style={{ width: chatCollapsed ? '100%' : '72%' }}
                 >
                   <WorkspaceCanvas

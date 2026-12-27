@@ -4,15 +4,22 @@ import dynamic from 'next/dynamic';
 import { memo, useCallback, useEffect, useState } from 'react';
 import { useAppStore } from '@/lib/store';
 import type { ConversationSection } from '@/types';
-import { BriefcaseBusiness, HardDrive, ListVideo } from 'lucide-react';
+import { BriefcaseBusiness, Gauge, HardDrive, ListVideo, LoaderCircle } from 'lucide-react';
 
-const ToolLoading = () => <div className="p-6 text-zinc-400">Cargando herramienta...</div>;
+const ToolLoading = () => (
+  <div className="flex items-center gap-2 p-6 text-sm text-white/55">
+    <LoaderCircle size={16} className="animate-spin" />
+    Cargando herramienta...
+  </div>
+);
 const JobRadar = memo(dynamic(() => import('./JobRadar').then((module) => module.JobRadar), { loading: ToolLoading }));
-const DeviceDoctor = memo(dynamic(() => import('./DeviceDoctor').then((module) => module.DeviceDoctor), { loading: ToolLoading }));
+const DeviceDoctor = memo(dynamic(() => import('./DeviceDoctor').then((module) => module.DeviceDoctor), { loading: ToolLoading, ssr: false }));
 const BatchDownloadQueue = memo(dynamic(() => import('./BatchDownloadQueue').then((module) => module.BatchDownloadQueue), { loading: ToolLoading }));
+const Optimizer = memo(dynamic(() => import('./Optimizer').then((module) => module.Optimizer), { loading: ToolLoading }));
 
 const TOOL_TABS = [
   { id: 'job', label: 'Empleo', icon: BriefcaseBusiness },
+  { id: 'optimizer', label: 'Optimizador', icon: Gauge },
   { id: 'doctor', label: 'Dispositivos', icon: HardDrive },
   { id: 'downloads', label: 'Descargas', icon: ListVideo },
 ] as const;
@@ -30,7 +37,6 @@ interface AdvancedToolsProps {
 }
 
 export function AdvancedTools({ isActive = true, setConversationSection }: AdvancedToolsProps) {
-  const [isMounted, setIsMounted] = useState(false);
   const [activeTab, setActiveTab] = useState<ToolTab>('job');
   const [visitedTabs, setVisitedTabs] = useState<Set<ToolTab>>(() => new Set<ToolTab>(['job']));
   const setSidebarOpen = useAppStore((state) => state.setSidebarOpen);
@@ -49,10 +55,6 @@ export function AdvancedTools({ isActive = true, setConversationSection }: Advan
       return next;
     });
   }, [isActive, setConversationSection]);
-
-  useEffect(() => {
-    setIsMounted(true);
-  }, []);
 
   useEffect(() => {
     const navigateToTool = (event: Event) => {
@@ -79,37 +81,61 @@ export function AdvancedTools({ isActive = true, setConversationSection }: Advan
     }
   }, [activeConversationSection, activeTab, isActive, setConversationSection]);
 
-  if (!isMounted) {
-    return <div className="p-6 text-zinc-400">Cargando herramienta...</div>;
-  }
-
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      <nav aria-label="Herramientas avanzadas" className="flex shrink-0 gap-1 overflow-x-auto border-b border-white/[0.06] px-3 py-2 sm:px-6">
-        {TOOL_TABS.map(({ id, label, icon: Icon }) => (
-          <button
-            key={id}
-            id={`tool-tab-${id}`}
-            type="button"
-            role="tab"
-            aria-selected={activeTab === id}
-            aria-controls="active-tool-panel"
-            onClick={() => selectTab(id)}
-            className={`inline-flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-xs transition-colors ${
-              activeTab === id
-                ? 'bg-purple-400/15 text-purple-100'
-                : 'text-white/55 hover:bg-white/5 hover:text-white'
-            }`}
-          >
-            <Icon size={14} />{label}
-          </button>
-        ))}
+    <div className="tools-shell flex h-full min-h-0 flex-col overflow-hidden">
+      <nav
+        aria-label="Herramientas avanzadas"
+        className="tools-tabbar flex shrink-0 gap-1.5 overflow-x-auto px-3 py-2.5 sm:px-6"
+      >
+        <div role="tablist" aria-label="Secciones de herramientas" className="flex gap-1.5">
+          {TOOL_TABS.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              id={`tool-tab-${id}`}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === id}
+              aria-controls="active-tool-panel"
+              onClick={() => selectTab(id)}
+              className="tools-tab pressable inline-flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-medium"
+            >
+              <Icon size={14} />
+              {label}
+            </button>
+          ))}
+        </div>
+        <span className="ml-auto hidden shrink-0 items-center self-center rounded-full border border-white/[0.07] bg-white/[0.03] px-2.5 py-1 text-[10px] font-medium uppercase tracking-[0.14em] text-white/35 lg:inline-flex">
+          Yosseling Tools
+        </span>
       </nav>
-      <div id="active-tool-panel" role="tabpanel" aria-labelledby={`tool-tab-${activeTab}`} className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
+
+      <div
+        id="active-tool-panel"
+        role="tabpanel"
+        aria-labelledby={`tool-tab-${activeTab}`}
+        className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6 sm:py-6"
+      >
         <div className="mx-auto max-w-4xl">
-          {visitedTabs.has('job') && <div hidden={activeTab !== 'job'} className={activeTab === 'job' ? 'tool-panel-enter' : undefined}><JobRadar /></div>}
-          {visitedTabs.has('doctor') && <div hidden={activeTab !== 'doctor'} className={activeTab === 'doctor' ? 'tool-panel-enter' : undefined}><DeviceDoctor /></div>}
-          {visitedTabs.has('downloads') && <div hidden={activeTab !== 'downloads'} className={activeTab === 'downloads' ? 'tool-panel-enter' : undefined}><BatchDownloadQueue /></div>}
+          {visitedTabs.has('job') && (
+            <div hidden={activeTab !== 'job'} className={activeTab === 'job' ? 'tool-panel-enter' : undefined}>
+              <JobRadar />
+            </div>
+          )}
+          {visitedTabs.has('optimizer') && (
+            <div hidden={activeTab !== 'optimizer'} className={activeTab === 'optimizer' ? 'tool-panel-enter' : undefined}>
+              <Optimizer />
+            </div>
+          )}
+          {visitedTabs.has('doctor') && (
+            <div hidden={activeTab !== 'doctor'} className={activeTab === 'doctor' ? 'tool-panel-enter' : undefined}>
+              <DeviceDoctor />
+            </div>
+          )}
+          {visitedTabs.has('downloads') && (
+            <div hidden={activeTab !== 'downloads'} className={activeTab === 'downloads' ? 'tool-panel-enter' : undefined}>
+              <BatchDownloadQueue />
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -1,5 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+import { z } from 'zod';
+import { MediaTooLarge, readMediaRequest } from '@/lib/media-formats';
+import { checkRateLimit, getClientIp } from '@/lib/security';
+
+const previewSchema = z.object({
+  files: z.array(z.object({
+    path: z.string().trim().min(1).max(512),
+    content: z.string().max(2_000_000),
+    language: z.string().max(100).optional(),
+  })).min(1).max(300),
+  mainFile: z.string().trim().min(1).max(512).default('App.tsx'),
+});
+
+// srcDoc discards response headers. Carry the same resource policy in the HTML.
+const policy = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https://unpkg.com https://cdn.tailwindcss.com; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'";
+
 export const runtime = 'nodejs';
 
 /**
@@ -9,48 +25,47 @@ export const runtime = 'nodejs';
  */
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    const { files, mainFile = 'App.tsx' } = body;
-
-    if (!files || !Array.isArray(files)) {
-      return NextResponse.json({ error: 'No se proporcionaron archivos válidos' }, { status: 400 });
+    if (!checkRateLimit('preview:' + getClientIp(req), 90).allowed) {
+      return NextResponse.json({ error: 'Demasiadas vistas previas. Espera un momento.' }, { status: 429 });
     }
-
-    // Seguridad: Sanitización básica de los contenidos
-    // (Babel y el iframe sandbox se encargarán del grueso de la seguridad)
-    const processedFiles = files.map(f => ({
-      path: f.path,
-      content: f.content,
-      language: f.language || (f.path.endsWith('.tsx') ? 'typescript' : 'javascript')
-    }));
-
-    const html = generateBootstrapper(processedFiles, mainFile);
+    const parsed = previewSchema.safeParse(await (await readMediaRequest(req)).json());
+    if (!parsed.success) {
+      return NextResponse.json({ error: 'No se proporcionaron archivos válidos.' }, { status: 400 });
+    }
+    const html = generateBootstrapper(parsed.data.files, parsed.data.mainFile);
+    if (Buffer.byteLength(html) > 4_300_000) {
+      return NextResponse.json({ error: 'La vista previa es demasiado grande.' }, { status: 413 });
+    }
 
     return new NextResponse(html, {
       headers: {
         'Content-Type': 'text/html',
         'X-Content-Type-Options': 'nosniff',
-        // CSP restrictiva para el sandbox
-        'Content-Security-Policy': "default-src 'self' https: 'unsafe-inline' 'unsafe-eval' data:; img-src 'self' https: data:; font-src 'self' https: data:;",
+        'X-Frame-Options': 'DENY',
+        'Referrer-Policy': 'no-referrer',
+        'Cache-Control': 'no-store',
+        'Content-Security-Policy': policy + "; sandbox allow-scripts; frame-ancestors 'none'",
       },
     });
-  } catch (error: any) {
-    console.error('[Preview API Error]:', error);
-    return NextResponse.json({ error: 'Error al generar el preview' }, { status: 500 });
+  } catch (error) {
+    return NextResponse.json({ error: 'No se pudo procesar la vista previa.' }, { status: error instanceof MediaTooLarge ? 413 : 400 });
   }
 }
 
 /**
  * Genera el HTML base que orquesta la ejecución del código virtual.
  */
-function generateBootstrapper(files: any[], mainFile: string) {
-  const filesJson = JSON.stringify(files);
+function generateBootstrapper(files: z.infer<typeof previewSchema>['files'], mainFile: string) {
+  const encode = (input: unknown) => JSON.stringify(input).replace(/</g, '\\u003c');
+  const filesJson = encode(files);
 
   return `
 <!DOCTYPE html>
 <html lang="es">
 <head>
     <meta charset="UTF-8">
+    <meta http-equiv="Content-Security-Policy" content="${policy}">
+    <meta name="referrer" content="no-referrer">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Yosseling Preview</title>
 
@@ -183,7 +198,7 @@ function generateBootstrapper(files: any[], mainFile: string) {
 
         // Mock de imports para simular un sistema de archivos
         const virtualFiles = ${filesJson};
-        const modules = {};
+        const modules = Object.create(null);
 
         // Función para resolver archivos relativos
         function resolveModule(path) {
@@ -204,6 +219,7 @@ function generateBootstrapper(files: any[], mainFile: string) {
                 // Transpilar y ejecutar
                 const { code } = Babel.transform(file.content, {
                     presets: ['react', 'typescript'],
+                    plugins: ['transform-modules-commonjs'],
                     filename: file.path
                 });
 
@@ -241,7 +257,7 @@ function generateBootstrapper(files: any[], mainFile: string) {
 
         // Renderizado inicial
         try {
-            const main = virtualFiles.find(f => f.path.includes('${mainFile}')) || virtualFiles[0];
+            const main = virtualFiles.find(f => f.path.includes(${encode(mainFile)})) || virtualFiles[0];
             if (main) {
                 const exports = executeModule(main);
                 const App = exports.App || exports.default || Object.values(exports)[0];
