@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server';
-import { GET as handleCallback } from '../../../callback/[provider]/route';
+import { GET as handleCallback } from '../../../callback/[provider]/handler';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';

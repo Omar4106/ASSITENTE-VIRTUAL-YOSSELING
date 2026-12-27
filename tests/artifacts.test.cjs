@@ -114,7 +114,7 @@ test('rechaza contenido vacío o excesivo y fuerza descarga segura de HTML', asy
 
 test('una diapositiva solicitada y preferencias fuera del rol de sistema', async () => {
   let messages;
-  const route = load('app/api/artifacts/route', {
+  const route = load('app/api/artifacts/handler', {
     '@/lib/freellmapi': {
       getFreeLlmApiConfig: () => ({ baseUrl: 'https://invalid.example', apiKey: 'dummy' }),
       freeLlmAuthHeaders: () => ({}), getFreeLlmApiModel: () => 'test',

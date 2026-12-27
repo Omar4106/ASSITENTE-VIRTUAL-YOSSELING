@@ -110,7 +110,7 @@ function endpoint(file, configured = true) {
 }
 
 test('STT rechaza tipos falsos y reenvía únicamente el audio con nombre saneado', async () => {
-  const api = endpoint('app/api/stt/route.ts');
+  const api = endpoint('app/api/stt/handler.ts');
   const form = new FormData();
   form.set('audio', 'no es un archivo');
   assert.equal((await api.post(form)).status, 400);
@@ -124,7 +124,7 @@ test('STT rechaza tipos falsos y reenvía únicamente el audio con nombre sanead
 });
 
 test('visión valida la firma de la captura y utiliza la pasarela configurada', async () => {
-  const api = endpoint('app/api/tools/live-vision/route.ts');
+  const api = endpoint('app/api/tools/live-vision/handler.ts');
   assert.equal((await api.post(JSON.stringify({ image: jpeg.replace('jpeg', 'png') }))).status, 400);
   const res = await api.post(JSON.stringify({ image: jpeg, question: '¿Qué ves?' }));
   assert.equal((await res.json()).analysis, 'texto');
@@ -132,7 +132,7 @@ test('visión valida la firma de la captura y utiliza la pasarela configurada', 
 });
 
 test('sin proveedores autorizados la cámara no envía nada a terceros', async () => {
-  const api = endpoint('app/api/tools/live-vision/route.ts', false);
+  const api = endpoint('app/api/tools/live-vision/handler.ts', false);
   assert.equal((await api.post(JSON.stringify({ image: jpeg }))).status, 503);
   assert.deepEqual(api.calls, []);
 });

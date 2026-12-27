@@ -60,7 +60,7 @@ test('proxy rechaza HTML y archivos grandes, mantiene rangos multimedia', async 
     [200, { 'content-length': '500000000' }],
     [206, { 'content-type': 'video/mp4', 'content-range': 'bytes 0-2/5' }, 'abc'],
   ]);
-  const { GET } = load('app/api/media-proxy/route.ts', {
+  const { GET } = load('app/api/media-proxy/handler.ts', {
     ...deps, '@/lib/public-web': f.lib, '@/lib/services/media/types': { BROWSER_UA_DESKTOP: 'fixture' },
   });
   const req = new Request('https://app.invalid/?u=https://demo.invalid/&f=demo.txt', { headers: { Range: 'bytes=0-2' } });
@@ -74,7 +74,7 @@ test('proxy rechaza HTML y archivos grandes, mantiene rangos multimedia', async 
 });
 
 test('preview serializa el código en el script e incluye CSP dentro de srcDoc', async () => {
-  const { POST } = load('app/api/preview/route.ts', {
+  const { POST } = load('app/api/preview/handler.ts', {
     ...deps, zod: require('zod'), '@/lib/media-formats': load('lib/media-formats.ts'),
   });
   const content = 'const html = "</script><section>";';
