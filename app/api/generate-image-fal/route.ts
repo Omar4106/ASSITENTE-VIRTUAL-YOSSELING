@@ -29,6 +29,9 @@ export async function POST(request: NextRequest) {
   } catch {
     return NextResponse.json({ success: false, error: 'La solicitud debe contener JSON válido.' }, { status: 400 });
   }
+  if (getEnvVar('YOSSELING_ALLOW_DIRECT_CREATIVE_MEDIA') !== '1' || !body || typeof body !== 'object' || !('allowExternalMedia' in body) || body.allowExternalMedia !== true) {
+    return NextResponse.json({success:false,error:'El proveedor externo requiere una autorización expresa y habilitación en el servidor. Usa FreeLLMAPI para imagen.'},{status:503});
+  }
   const parsed = imagePromptSchema.safeParse(
     body && typeof body === 'object' && 'prompt' in body ? body.prompt : undefined,
   );

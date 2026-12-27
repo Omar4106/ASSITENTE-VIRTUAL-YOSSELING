@@ -6,6 +6,12 @@ type Options = {
   imageDataUrl?: string;
   imageProvider?: ImageGenerationProvider;
   lyrics?: string;
+  quality?: 'fast'|'balanced'|'detail'|'auto';
+  aspectRatio?: '1:1'|'9:16'|'16:9';
+  duration?: number;
+  mood?: 'energetic'|'calm'|'corporate';
+  audioEngine?: 'local-instrumental'|'external';
+  allowExternalMedia?: boolean;
 };
 type Request = Options & { mediaMode: Mode; prompt: string };
 
@@ -52,7 +58,11 @@ export async function createChatMedia(
       : imageProvider === 'huggingface' ? '/api/generate-image-hf'
         : '/api/generate-image',
   };
-  const body: Record<string, string> = { prompt };
+  const body: Record<string, unknown> = { prompt };
+  if (mediaMode === 'image') { body.quality = request.quality; body.aspectRatio = request.aspectRatio; }
+  if (mediaMode === 'video') { body.aspectRatio = request.aspectRatio ?? '16:9'; body.duration = request.duration ?? 5; }
+  if (mediaMode === 'audio') { body.audioEngine = request.audioEngine; body.duration = request.duration; body.mood = request.mood; }
+  if (request.allowExternalMedia === true) body.allowExternalMedia = true;
   if (mediaMode === 'audio' && lyrics) body.lyrics = lyrics;
   if (mediaMode === 'edit-image' && !imageDataUrl) throw new Error('Adjunta una imagen para transformarla.');
   if ((mediaMode === 'edit-image' || mediaMode === 'video') && imageDataUrl) {
@@ -74,11 +84,11 @@ export async function createChatMedia(
   const mediaType = mediaMode === 'edit-image' ? 'image' : mediaMode;
   const field = mediaType === 'image' ? 'imageUrl' : mediaType === 'video' ? 'videoUrl' : 'audioUrl';
   const url = data[field];
-  const inline = mediaType === 'image' && typeof url === 'string' && /^data:image\/(?:jpeg|png|webp);base64,[a-z0-9+/]+=*$/i.test(url);
+  const inline = typeof url === 'string' && url.length <= 10_800_000 && (mediaType === 'image' ? /^data:image\/(?:jpeg|png|webp);base64,[a-z0-9+/]+=*$/i.test(url) : mediaType === 'audio' ? /^data:audio\/wav;base64,[a-z0-9+/]+=*$/i.test(url) : /^data:video\/mp4;base64,[a-z0-9+/]+=*$/i.test(url));
   if (!inline) {
     const parsed = typeof url === 'string' && /^https:\/\//i.test(url) ? new URL(url) : null;
     if (!parsed || parsed.username || parsed.password) throw new Error('El proveedor no devolvió un enlace seguro.');
   }
   const description = { image: 'Imagen creada.', 'edit-image': 'Imagen transformada.', audio: 'Audio creado.', video: 'Vídeo creado.' };
-  return { content: description[mediaMode], mediaType, [field]: url };
+  return { content: description[mediaMode] + (typeof data.model === 'string' ? ' Modelo: ' + data.model.slice(0,100) + '.' : '') + (typeof data.warning === 'string' ? ' ' + data.warning.slice(0,180) : ''), mediaType, [field]: url };
 }

@@ -48,7 +48,7 @@ export async function POST(req: NextRequest) {
       try {
         const gatewayForm = new FormData();
         gatewayForm.append('file', audioFile, 'dictation.' + extension);
-        gatewayForm.append('model', freeLlm.mediaModel);
+        gatewayForm.append('model', getEnvVar('FREELLMAPI_STT_MODEL') || '@cf/openai/whisper-large-v3-turbo');
         gatewayForm.append('language', 'es');
 
         const response = await fetch(`${freeLlm.baseUrl}/audio/transcriptions`, {
@@ -69,7 +69,7 @@ export async function POST(req: NextRequest) {
 
     // 2) Respaldo directo con Groq si hay GROQ_API_KEY.
     const groqKey = getEnvVar('GROQ_API_KEY');
-    if (groqKey && !req.signal.aborted) {
+    if (groqKey && getEnvVar('YOSSELING_ALLOW_DIRECT_VOICE') === '1' && !req.signal.aborted) {
       try {
         const groqFormData = new FormData();
         groqFormData.append('file', audioFile, 'dictation.' + extension);

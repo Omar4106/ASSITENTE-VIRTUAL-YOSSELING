@@ -150,6 +150,12 @@ interface AppState {
       mediaMode?: 'image' | 'edit-image' | 'audio' | 'video';
       imageDataUrl?: string;
       lyrics?: string;
+      quality?: 'fast'|'balanced'|'detail'|'auto';
+      aspectRatio?: '1:1'|'9:16'|'16:9';
+      duration?: number;
+      mood?: 'energetic'|'calm'|'corporate';
+      audioEngine?: 'local-instrumental'|'external';
+      allowExternalMedia?: boolean;
     },
   ) => Promise<void>;
   setConversationSection: (section: ConversationSection) => void;

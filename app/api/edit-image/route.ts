@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getClientIp, getImageRateLimit, sanitizeInput } from '@/lib/security';
 import { createServerFalClient, parseImageDataUrl, validateFalMediaUrl } from '@/lib/fal-media';
+import { getEnvVar } from '@/lib/env';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -32,9 +33,12 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: false, error: 'Adjunta una imagen PNG, JPEG o WebP de hasta 8 MB.' }, { status: 400 });
   }
 
+  if (getEnvVar('YOSSELING_ALLOW_DIRECT_CREATIVE_MEDIA') !== '1' || record.allowExternalMedia !== true) {
+    return NextResponse.json({success:false,code:'NO_EDIT_GATEWAY',error:'FreeLLMAPI instalado no ofrece edición de imagen. Autoriza el proveedor creativo externo y habilítalo en el servidor antes de continuar.'},{status:503});
+  }
   const fal = createServerFalClient();
   if (!fal) {
-    return NextResponse.json({ success: false, error: 'La edición de imágenes requiere configurar FAL_KEY o AI_HORDE_API_KEY en el servidor.' }, { status: 503 });
+    return NextResponse.json({ success: false, error: 'La edición de imágenes requiere configurar FAL_KEY o FAL_API_KEY en el servidor.' }, { status: 503 });
   }
 
   try {
@@ -54,8 +58,8 @@ export async function POST(request: NextRequest) {
     }
 
     return NextResponse.json({ success: true, imageUrl, provider: 'fal-flux-kontext' });
-  } catch (error) {
-    console.error('[edit-image] Fal.ai request failed:', error instanceof Error ? error.message : error);
+  } catch {
+    console.error('[edit-image] Fal.ai request failed');
     return NextResponse.json(
       { success: false, error: 'No se pudo transformar la imagen. Inténtalo de nuevo en unos momentos.' },
       { status: 502 },

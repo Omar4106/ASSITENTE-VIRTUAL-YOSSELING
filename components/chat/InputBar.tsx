@@ -73,7 +73,13 @@ export function InputBar() {
   const [isVisionActive, setIsVisionActive] = useState(false);
   const [voiceStatus, setVoiceStatus] = useState(INITIAL_VOICE_STATUS);
   const [visionStatus, setVisionStatus] = useState(INITIAL_VISION_STATUS);
-  const [imageProvider, setImageProvider] = useState<Exclude<ImageGenerationProvider, 'auto'>>('fal');
+  const imageProvider: ImageGenerationProvider = 'auto';
+  const [mediaQuality,setMediaQuality]=useState<'fast'|'balanced'|'detail'|'auto'>('balanced');
+  const [imageAspect,setImageAspect]=useState<'1:1'|'9:16'|'16:9'>('1:1');
+  const [audioDuration,setAudioDuration]=useState<10|20|30>(20);
+  const [audioMood,setAudioMood]=useState<'energetic'|'calm'|'corporate'>('energetic');
+  const [audioEngine,setAudioEngine]=useState<'local-instrumental'|'external'>('local-instrumental');
+  const [allowExternalMedia,setAllowExternalMedia]=useState(false);
   const [isMoreOpen, setIsMoreOpen] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -194,6 +200,7 @@ export function InputBar() {
 
   const openMediaDialog = useCallback((mode: typeof mediaMode) => {
     setMediaMode(mode);
+    setAllowExternalMedia(false);
     setOutputMode(mode === 'edit-image' ? 'image' : mode);
     setMediaError('');
     setImagePrompt('');
@@ -229,10 +236,14 @@ export function InputBar() {
     await sendMessage(content, files.length > 0 ? files : undefined, {
       mediaMode,
       imageProvider,
+      ...(mediaMode==='image' ? { quality:mediaQuality, aspectRatio:imageAspect } : {}),
+      ...(mediaMode==='video' ? { duration:5, aspectRatio:'16:9' as const } : {}),
+      ...(mediaMode==='audio' ? { audioEngine,duration:audioDuration,mood:audioMood } : {}),
+      ...(allowExternalMedia ? { allowExternalMedia:true } : {}),
       ...(sourceImage && (mediaMode === 'edit-image' || mediaMode === 'video') ? { imageDataUrl: sourceImage } : {}),
-      ...(mediaMode === 'audio' && audioLyrics.trim() ? { lyrics: audioLyrics.trim() } : {}),
+      ...(mediaMode === 'audio' && audioEngine==='external' && audioLyrics.trim() ? { lyrics: audioLyrics.trim() } : {}),
     });
-  }, [imagePrompt, pendingFiles, mediaMode, imageProvider, audioLyrics, isStreaming, clearPendingFiles, sendMessage]);
+  }, [imagePrompt, pendingFiles, mediaMode, imageProvider, audioLyrics, isStreaming, clearPendingFiles, sendMessage,mediaQuality,imageAspect,audioDuration,audioMood,audioEngine,allowExternalMedia]);
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -581,8 +592,8 @@ export function InputBar() {
                 </h2>
                 <p className="mt-1 text-xs text-white/50">
                   {mediaMode === 'edit-image' ? 'Conserva el contenido principal de la imagen adjunta.'
-                    : mediaMode === 'audio' ? 'Crea una pista de hasta 20 segundos con Fal.ai.'
-                      : mediaMode === 'video' ? 'Crea un clip corto; usa la imagen adjunta como referencia opcional.'
+                    : mediaMode === 'audio' ? 'Crea música instrumental original local o utiliza un proveedor externo si lo autorizas.'
+                      : mediaMode === 'video' ? 'FreeLLMAPI solo permite video si el upstream está activo; el adaptador instalado ofrece texto a video, 5 s horizontal.'
                         : 'Elige velocidad o precisión. La clave se mantiene en el servidor.'}
                 </p>
               </div>
@@ -608,7 +619,7 @@ export function InputBar() {
                 className="w-full resize-y rounded-xl border border-white/10 bg-black/25 px-3 py-2.5 text-sm text-white outline-none placeholder:text-white/30 focus:border-purple-300/40"
               />
             </label>
-            {mediaMode === 'audio' && (
+            {mediaMode === 'audio' && audioEngine === 'external' && (
               <label className="block space-y-1.5 text-xs text-white/65">
                 Letra opcional (si la escribes, el modelo intentará cantarla)
                 <textarea value={audioLyrics} maxLength={3000} rows={2} onChange={(event) => setAudioLyrics(event.target.value)} placeholder="Escribe aquí la letra..." className="w-full resize-y rounded-xl border border-white/10 bg-black/25 px-3 py-2.5 text-sm text-white outline-none placeholder:text-white/30 focus:border-purple-300/40" />
@@ -629,18 +640,34 @@ export function InputBar() {
             )}
             {mediaMode === 'image' && (
               <fieldset className="grid gap-2 sm:grid-cols-2">
-                <legend className="mb-2 text-xs text-white/65">Motor de generación</legend>
-                <label className={`cursor-pointer rounded-xl border p-3 transition-colors ${imageProvider === 'fal' ? 'border-cyan-300/30 bg-cyan-300/[0.08]' : 'border-white/10 bg-white/[0.02]'}`}>
-                  <input type="radio" name="image-provider" value="fal" checked={imageProvider === 'fal'} onChange={() => setImageProvider('fal')} className="sr-only" />
-                  <span className="block text-xs font-medium text-cyan-100">Rápida · Fal.ai</span>
-                  <span className="mt-1 block text-[11px] text-white/50">FLUX Schnell para resultados ágiles</span>
+                <legend className="mb-2 text-xs text-white/65">FreeLLMAPI · calidad y formato</legend>
+                <label className="text-xs text-white/75">Calidad
+                  <select value={mediaQuality} onChange={e=>setMediaQuality(e.target.value as typeof mediaQuality)} className="w-full rounded-lg bg-slate-800 p-2">
+                    <option value="fast">Rápida (FLUX Schnell / Klein 4B)</option><option value="balanced">Equilibrada (Klein 9B)</option><option value="detail">Detalle (FLUX.2 Dev)</option><option value="auto">Automática dentro de FreeLLMAPI</option>
+                  </select>
                 </label>
-                <label className={`cursor-pointer rounded-xl border p-3 transition-colors ${imageProvider === 'huggingface' ? 'border-purple-300/30 bg-purple-300/[0.08]' : 'border-white/10 bg-white/[0.02]'}`}>
-                  <input type="radio" name="image-provider" value="huggingface" checked={imageProvider === 'huggingface'} onChange={() => setImageProvider('huggingface')} className="sr-only" />
-                  <span className="block text-xs font-medium text-purple-100">Precisa · Hugging Face</span>
-                  <span className="mt-1 block text-[11px] text-white/50">FLUX Dev para más detalle</span>
+                <label className="text-xs text-white/75">Formato solicitado
+                  <select value={imageAspect} onChange={e=>setImageAspect(e.target.value as typeof imageAspect)} className="w-full rounded-lg bg-slate-800 p-2">
+                    <option value="1:1">Cuadrado 1024×1024</option><option value="9:16">Vertical 576×1024</option><option value="16:9">Horizontal 1024×576</option>
+                  </select>
                 </label>
               </fieldset>
+            )}
+            {mediaMode === 'audio' && (
+              <fieldset className="grid gap-2 sm:grid-cols-2 text-xs text-white/75">
+                <legend className="mb-2">Motor y duración</legend>
+                <select aria-label="Motor" value={audioEngine} onChange={e=>setAudioEngine(e.target.value as typeof audioEngine)} className="w-full rounded-lg bg-slate-800 p-2">
+                  <option value="local-instrumental">Instrumental original local</option><option value="external">Motor creativo externo (20 s)</option>
+                </select>
+                {audioEngine==='local-instrumental' && <>
+                  <select aria-label="Duración" value={audioDuration} onChange={e=>setAudioDuration(Number(e.target.value) as typeof audioDuration)} className="w-full rounded-lg bg-slate-800 p-2"><option value={10}>10 s</option><option value={20}>20 s</option><option value={30}>30 s</option></select>
+                  <select aria-label="Ambiente" value={audioMood} onChange={e=>setAudioMood(e.target.value as typeof audioMood)} className="w-full rounded-lg bg-slate-800 p-2"><option value="energetic">Enérgico</option><option value="calm">Tranquilo</option><option value="corporate">Corporativo</option></select>
+                  <span>No canta letras ni imita canciones; sintetiza una pista original.</span>
+                </>}
+              </fieldset>
+            )}
+            {(mediaMode==='video'||mediaMode==='edit-image'||(mediaMode==='audio'&&audioEngine==='external')) && (
+              <label className="flex items-start gap-2 text-xs text-white/75"><input type="checkbox" checked={allowExternalMedia} onChange={e=>setAllowExternalMedia(e.target.checked)} /> Autorizar este envío a proveedor creativo externo, si está habilitado en el servidor. Puede consumir saldo.</label>
             )}
             {mediaError && <p role="alert" className="text-xs text-red-300">{mediaError}</p>}
             <button

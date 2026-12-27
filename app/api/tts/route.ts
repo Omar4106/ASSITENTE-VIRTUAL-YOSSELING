@@ -302,7 +302,7 @@ async function fetchFreeLlmSpeechChunk(
   voice: string,
   timeoutMs: number,
 ): Promise<Buffer> {
-  const cacheKey = `freellm:${voice}:${chunk}`;
+  const cacheKey = `freellm:${model}:${voice}:${chunk}`;
   const cached = cacheGet(cacheKey);
   if (cached) return cached.buffer;
 
@@ -318,12 +318,13 @@ async function fetchFreeLlmSpeechChunk(
       voice,
       response_format: 'mp3',
     }),
+    redirect: 'error',
     signal: AbortSignal.timeout(Math.max(1000, timeoutMs)),
   });
 
   if (!response.ok) {
-    const detail = await response.text().catch(() => '');
-    throw new Error(`FreeLLMAPI speech HTTP ${response.status}: ${detail.slice(0, 160)}`);
+    void response.body?.cancel().catch(() => undefined);
+    throw new Error(`FreeLLMAPI speech HTTP ${response.status}`);
   }
 
   const contentType = response.headers.get('content-type') ?? '';
@@ -353,7 +354,7 @@ async function synthesizeWithFreeLlmApi(
   const chunks = splitTextForTts(text, FREELMAPI_TTS_CHUNK_CHARS);
   if (chunks.length === 0) return null;
 
-  const voices = resolveFreeLlmVoices(language);
+  const voices = [resolveFreeLlmVoices(language)[0]];
   const deadline = Date.now() + FREELMAPI_TTS_BUDGET_MS;
   const buffers: Array<Buffer | null> = new Array(chunks.length).fill(null);
   let cursor = 0;
@@ -368,7 +369,7 @@ async function synthesizeWithFreeLlmApi(
         return await fetchFreeLlmSpeechChunk(
           config.baseUrl,
           config.apiKey,
-          config.mediaModel,
+          getEnvVar(language==='es'?'FREELLMAPI_TTS_MODEL_ES':'FREELLMAPI_TTS_MODEL_EN') || (language==='es'?'@cf/deepgram/aura-2-es':'@cf/deepgram/aura-2-en'),
           chunk,
           voice,
           Math.min(FREELMAPI_TTS_CHUNK_TIMEOUT_MS, remaining),
@@ -521,7 +522,8 @@ export async function POST(req: NextRequest) {
     const personality = parsed.data.personality as PersonalityStyle;
     const language = parsed.data.language;
 
-    const fullCacheKey = `full:${language}:${personality}:${cleanedText}`;
+    const chosenModel=getEnvVar(language==='es'?'FREELLMAPI_TTS_MODEL_ES':'FREELLMAPI_TTS_MODEL_EN') || (language==='es'?'@cf/deepgram/aura-2-es':'@cf/deepgram/aura-2-en');
+    const fullCacheKey = `full:${chosenModel}:${getEnvVar('YOSSELING_ALLOW_DIRECT_VOICE')??'0'}:${language}:${personality}:${cleanedText}`;
     const cached = cacheGet(fullCacheKey);
     if (cached) return audioResponse(cached);
 
@@ -529,8 +531,8 @@ export async function POST(req: NextRequest) {
     // actúan como respaldo para no quedarnos sin voz si la pasarela falla o tarda.
     const providers: Array<{ name: string; run: () => Promise<SynthesizedAudio | null> }> = [
       { name: 'freellmapi', run: () => synthesizeWithFreeLlmApi(cleanedText, language) },
-      { name: 'google-tts', run: () => synthesizeWithGoogleTts(cleanedText, language) },
-      { name: 'groq-orpheus', run: () => synthesizeWithGroq(cleanedText, personality) },
+      ...(getEnvVar('YOSSELING_ALLOW_DIRECT_VOICE')==='1' ? [{ name: 'google-tts', run: () => synthesizeWithGoogleTts(cleanedText, language) },
+      { name: 'groq-orpheus', run: () => synthesizeWithGroq(cleanedText, personality) }] : []),
     ];
 
     const failures: string[] = [];
