@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef } from 'react';
-import { useMounted } from '@/hooks/useMounted';
 
 interface Props {
   isListening?: boolean;
@@ -27,7 +26,6 @@ const ORBS: Orb[] = [
 ];
 
 export function NebulaCanvas({ isListening, isStreaming }: Props) {
-  const isMounted = useMounted();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stateRef = useRef({ isListening: false, isStreaming: false });
 
@@ -35,9 +33,7 @@ export function NebulaCanvas({ isListening, isStreaming }: Props) {
     stateRef.current = { isListening: Boolean(isListening), isStreaming: Boolean(isStreaming) };
   }, [isListening, isStreaming]);
 
-
   useEffect(() => {
-    if (!isMounted) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d', { alpha: false });
@@ -175,9 +171,7 @@ export function NebulaCanvas({ isListening, isStreaming }: Props) {
       cancelAnimationFrame(raf);
       window.removeEventListener('resize', resize);
     };
-  }, [isMounted]);
-
-  if (!isMounted) return null;
+  }, []);
 
   return (
     <canvas

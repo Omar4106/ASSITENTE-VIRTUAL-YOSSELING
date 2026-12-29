@@ -1,5 +1,6 @@
 'use server';
 
+import { googleLoginOptions } from '@/lib/google-scopes';
 import { redirect } from 'next/navigation';
 import { headers } from 'next/headers';
 import { z } from 'zod';
@@ -60,7 +61,7 @@ export async function signInWithGoogle() {
 
   const { data, error } = await supabase.auth.signInWithOAuth({
     provider: 'google',
-    options: { redirectTo: `${protocol}://${host}/auth/callback?next=/` },
+    options: { ...googleLoginOptions, redirectTo: `${protocol}://${host}/auth/callback?next=/` },
   });
   if (error || !data.url) redirect(`/login?error=${encodeURIComponent(error?.message ?? 'No se pudo iniciar Google')}`);
   redirect(data.url);

@@ -182,6 +182,30 @@ Próxima reunión · [Próxima fecha]`,
 
 > Notas: Confirma los acuerdos antes de cerrar.`,
   },
+  ...[
+    ['perfil','Perfil profesional','documentos/perfil.md','# [Nombre y apellido]\n\n> [Especialidad] · [Ciudad] · [Correo]\n\n## Perfil\n\n[Resumen profesional]\n\n## Experiencia\n\n**[Puesto]** · [Empresa]\n\n- [Logro medible]\n- [Proyecto destacado]\n\n## Formación\n\n[Título e institución]'],
+    ['propuesta','Propuesta editorial','documentos/propuesta.md','# [Proyecto]\n\n> Para [Cliente] · [Fecha]\n\n## La oportunidad\n\n[Situación actual]\n\n## Plan de trabajo\n\n| Fase | Entrega | Responsable |\n| --- | --- | --- |\n| Diseño | [Prototipo] | [Equipo] |\n| Validación | [Informe] | [Responsable] |\n\n## Próximo paso\n\n[Acuerdo]'],
+    ['pitch','Presentar una idea','presentaciones/idea.md','# [Nombre del proyecto]\n[Propuesta en una frase]\n\n# El problema\n[Situación del cliente]\n\n# Nuestro enfoque\n- [Primer paso]\n- [Segundo paso]\n- [Tercer paso]\n\n# Decisión\n[Acción recomendada]\n> Notas: Explica qué necesitas de la audiencia.'],
+    ['curso','Clase interactiva','presentaciones/clase.md','# [Tema]\n[Objetivo de la sesión]\n\n# Pregunta inicial\n[Pregunta de debate]\n\n# Dos perspectivas\n- [Perspectiva A]\n- [Perspectiva B]\n\n# Ejercicio\n- [Consigna]\n- [Tiempo]\n- [Criterio de éxito]\n\n# Para recordar\n[Conclusión]'],
+    ['gastos','Control de gastos','hojas-calculo/gastos.md','# Gastos · ejemplo\n\n## Hoja: Presupuesto\n| Concepto | Plan | Real |\n| --- | --- | --- |\n| Materiales | 450 | 425 |\n| Transporte | 120 | 135 |\n| Servicios | 800 | 760 |\n| Total | =SUMA(B2:B4) | =SUMA(C2:C4) |'],
+    ['stock','Inventario y pedidos','hojas-calculo/stock.md','# Inventario · ejemplo\n\n## Hoja: Existencias\n| Producto | Cantidad | Mínimo |\n| --- | --- | --- |\n| Papel | 24 | 10 |\n| Tinta | 6 | 8 |\n\n## Hoja: Pedidos\n| Producto | Unidades | Estado |\n| --- | --- | --- |\n| Tinta | 12 | Pendiente |'],
+  ].map(([id,name,path,content]) => ({id,name,path,content,type:'document' as const,language:'markdown' as const})),
+  ...['Atelier','Agenda'].map((name,i) => ({
+    id: 'site-' + i, name: i ? 'Agenda de eventos' : 'Portafolio de estudio', type:'web' as const, language:'html' as const, path:'web/'+name.toLowerCase()+'/index.html',
+    content: `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${name}</title>
+<style>
+:root{--paper:${i?'#eff5f1':'#fff4df'};--ink:${i?'#142c2e':'#341d29'};--accent:${i?'#006458':'#b23c1f'}}
+*{box-sizing:border-box}body{margin:auto;max-width:1200px;padding:4vw;background:var(--paper);color:var(--ink);font:18px/1.6 system-ui}header,footer{display:flex;justify-content:space-between;padding:1rem 0;border-block:1px solid}a{color:inherit}section{margin:6vw 0}h1{font:${i?'bold':'italic'} clamp(48px,8vw,110px)/.98 ${i?'system-ui':'Georgia'};letter-spacing:-.05em;margin:1.6rem 0}
+.hero{display:grid;grid-template-columns:1.3fr 1fr;align-items:center;gap:6vw}.art{aspect-ratio:4/5;border-radius:${i?'50% 50% 4px 4px':'4px 45%'};background:repeating-radial-gradient(circle at 76% 66%,var(--ink) 0 7px,transparent 8px 16px),linear-gradient(135deg,var(--accent),#ffcd73)}.cta{background:var(--accent);color:white;padding:1rem 2rem;border-radius:3rem;display:inline-block;text-decoration:none}summary{font-size:1.35rem;cursor:pointer;padding:1rem 0;border-top:1px solid}
+@media(max-width:640px){.hero{grid-template-columns:1fr}.art{aspect-ratio:2}}@media(prefers-reduced-motion:no-preference){.hero{animation:enter 250ms cubic-bezier(.23,1,.32,1)}@keyframes enter{from{opacity:0;transform:translateY(14px)}}}
+</style></head><body>
+<header><strong>${name} / 01</strong><a href="#contacto">Contacto</a></header>
+<main><section class="hero"><div><small>${i?'ENCUENTROS ABIERTOS':'DISEÑO INDEPENDIENTE'}</small><h1>${i?'Ideas en vivo':'Estudio de formas'}</h1><p>${i?'Charlas y talleres para construir nuevas comunidades.':'Identidades visuales y espacios digitales con personalidad.'}</p><a class="cta" href="#seleccion">${i?'Ver agenda':'Explorar proyectos'} ↓</a></div><div class="art" aria-hidden="true"></div></section>
+<section id="seleccion"><h2>${i?'Programa':'Selección'}</h2>
+<details open><summary>${i?'10:00 · Conversaciones':'01 · Identidad'}</summary><p>${i?'Mesa abierta y preguntas del público.':'Un sistema gráfico inspirado en la arquitectura local.'}</p></details>
+<details><summary>${i?'12:00 · Taller':'02 · Revista'}</summary><p>${i?'Trabajo en grupos y puesta en común.':'Dirección de arte para una publicación trimestral.'}</p></details></section></main>
+<footer id="contacto">Contacto <a href="mailto:hola@example.com">hola@example.com</a></footer></body></html>`
+  })),
 ];
 
 export function getTemplatesForKind(kind: ArtifactKind): ArtifactTemplate[] {

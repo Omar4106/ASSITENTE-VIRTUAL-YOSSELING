@@ -1,5 +1,6 @@
 "use client";
 
+import { toast } from 'sonner';
 import { selectLocalProfile } from '@/lib/local-profile';
 import { useEffect, useState } from 'react';
 import type { AuthChangeEvent, Session } from '@supabase/supabase-js';
@@ -25,19 +26,17 @@ export default function AuthSessionSync({ children }: { children: React.ReactNod
     const url = new URL(window.location.href);
     const authCode = url.searchParams.get('code');
     if (authCode) {
-      void supabase.auth.exchangeCodeForSession(authCode)
-        .then(async ({ data, error }: { data: { session: Session | null }; error: Error | null }) => {
-          if (error) throw error;
-          url.searchParams.delete('code');
-          window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
-          await syncCurrentUserProfile().catch((syncError: unknown) => {
-            console.error('[Yosseling] Root OAuth profile sync failed:', syncError);
-          });
-          await applySession(data.session);
-        })
-        .catch((error: unknown) => {
-          console.error('[Yosseling] OAuth code exchange failed:', error);
-        });
+      url.searchParams.delete('code');
+      const next = url.pathname + url.search + url.hash;
+      window.location.replace('/auth/callback?' + new URLSearchParams({ code: authCode, next }));
+      return;
+    }
+    const googleStatus = document.cookie.match(/(?:^|; )google-status=([^;]+)/)?.[1];
+    if (googleStatus) {
+      document.cookie = 'google-status=; Path=/; Max-Age=0; SameSite=Lax';
+      toast.warning(googleStatus === 'reauth'
+        ? 'Faltan permisos de Google. Revisa Gmail y Calendar en Ajustes → Conectores.'
+        : 'Sesión iniciada. El servidor no pudo guardar la conexión de Google.');
     }
 
     const applySession = async (session: Session | null) => {

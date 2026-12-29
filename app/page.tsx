@@ -1,5 +1,6 @@
 ﻿'use client';
 
+import { useShallow } from 'zustand/react/shallow';
 import dynamic from 'next/dynamic';
 import { useEffect, useCallback, useMemo, useState } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
@@ -8,14 +9,15 @@ import { Sidebar } from '@/components/sidebar/Sidebar';
 import { ChatArea } from '@/components/chat/ChatArea';
 import { Header } from '@/components/header/Header';
 import { MobileNav } from '@/components/mobile/MobileNav';
+import { TaskCenter } from '@/components/agent/TaskCenter';
 import { MemoryPanel } from '@/components/panels/MemoryPanel';
 import { SettingsPanel } from '@/components/panels/SettingsPanel';
 import { HelpPanel } from '@/components/panels/HelpPanel';
 import { GalleryPanel } from '@/components/panels/GalleryPanel';
 import { CinematicBackground } from '@/components/background/CinematicBackground';
 import { ClientOnly } from '@/components/ui/ClientOnly';
+import { VisualStudio } from '@/components/workspace/VisualStudio';
 import { WorkspaceCanvas } from '@/components/workspace/WorkspaceCanvas';
-import type { WorkspaceLanguage } from '@/types';
 import { X } from 'lucide-react';
 
 const AdvancedTools = dynamic(
@@ -24,7 +26,9 @@ const AdvancedTools = dynamic(
 );
 
 function PanelContent() {
-  const { sidebarView } = useAppStore();
+  const { sidebarView } = useAppStore(useShallow(state => ({
+    sidebarView: state.sidebarView,
+  })));
 
   if (sidebarView === 'memory') return <MemoryPanel />;
   if (sidebarView === 'settings') return <SettingsPanel />;
@@ -38,7 +42,7 @@ type ProjectArtifact = {
   name: string;
   type: 'document' | 'web';
   content: string;
-  language: WorkspaceLanguage;
+  language: 'markdown' | 'html' | 'json' | 'typescript' | 'javascript' | 'css' | 'python' | 'jsx' | 'tsx' | 'py';
   path: string;
   createdAt: number;
   updatedAt: number;
@@ -89,7 +93,19 @@ export default function Home() {
     initStore, sidebarOpen, setSidebarOpen, sidebarView, createNewChat, settings,
     setConversationSection, workspaceFiles, isWorkspaceOpen, setIsWorkspaceOpen,
     setWorkspacePanelTab,
-  } = useAppStore();
+  } = useAppStore(useShallow(state => ({
+    initStore: state.initStore,
+    sidebarOpen: state.sidebarOpen,
+    setSidebarOpen: state.setSidebarOpen,
+    sidebarView: state.sidebarView,
+    createNewChat: state.createNewChat,
+    settings: state.settings,
+    setConversationSection: state.setConversationSection,
+    workspaceFiles: state.workspaceFiles,
+    isWorkspaceOpen: state.isWorkspaceOpen,
+    setIsWorkspaceOpen: state.setIsWorkspaceOpen,
+    setWorkspacePanelTab: state.setWorkspacePanelTab,
+  })));
 
   const handleNewChat = useCallback(() => {
     setIsWorkspaceOpen(false);
@@ -379,6 +395,7 @@ export default function Home() {
             )}
 
             {/* Workspace Canvas */}
+            <TaskCenter />
             <AnimatePresence mode="wait">
               {shouldShowWorkspace && (
                 <motion.aside
@@ -414,6 +431,7 @@ export default function Home() {
             </div>
           )}
 
+          <VisualStudio />
           {!shouldShowWorkspace && <MobileNav />}
         </div>
           </ClientOnly>

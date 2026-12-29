@@ -1,0 +1,27 @@
+.ys-signal {
+  flex: none; position: relative; display: inline-flex; align-items: center; justify-content: center;
+  gap: 2px; width: 22px; height: 22px; color: #93eafa;
+  border: 1px solid currentColor; border-radius: 50%; overflow: hidden;
+  background: radial-gradient(circle at 33% 25%, #fff3, #937cff30 68%, transparent);
+}
+.ys-signal i { width: 2px; height: 5px; background: currentColor; border-radius: 3px; }
+.ys-signal i:nth-child(2) { height: 9px; }
+.ys-signal[data-state=done] { color: #70edb4; }
+.ys-signal:is([data-state=consent],[data-state=check]) { color: #fac469; }
+.ys-signal[data-state=create] { color: #d79bff; }
+@media (prefers-reduced-motion: no-preference) {
+  .ys-signal:is([data-state=listen],[data-state=speak]) i { transform: scaleY(var(--pulse,1)); transition: transform 90ms; }
+  .ys-signal:is([data-state=listen],[data-state=speak]) i:nth-child(2) { transition-duration: 165ms; }
+  .ys-signal:is([data-state=think],[data-state=create]) i { animation: ys-orbit 1.3s ease-in-out infinite; height: 3px; width: 3px; }
+  .ys-signal i:nth-child(2) { animation-delay: -0.35s !important; }
+  .ys-signal i:nth-child(3) { animation-delay: -0.7s !important; }
+  .ys-signal[data-state=create] i { background: #6ef2fd; box-shadow: 2px 3px #f9b9fe, -3px -4px #b7a3ff; }
+  .ys-signal[data-state=browse]::after { content: ''; position: absolute; width: 110%; height: 2px; background: #fff; box-shadow: 0 0 6px #25f4fc; animation: ys-scan 1s ease-in-out infinite alternate; }
+  .ys-signal[data-state=act]::before { content: ''; position: absolute; inset: 1px; border: 2px solid transparent; border-top-color: currentColor; border-bottom-color: currentColor; border-radius: 50%; animation: ys-ring 1.2s linear infinite; }
+  .ys-signal[data-state=consent] { animation: ys-pulse 1.4s ease-in-out infinite alternate; }
+  .ys-signal[data-state=done] { animation: ys-pulse 550ms ease-out 2 alternate; }
+}
+@keyframes ys-ring { to { transform: rotate(360deg); } }
+@keyframes ys-scan { from { transform: translateY(-9px); } to { transform: translateY(9px); } }
+@keyframes ys-orbit { 0%,100% {transform:translateY(0)} 25% {transform:translate(1px,-5px)} 75% {transform:translate(-1px,5px)} }
+@keyframes ys-pulse { from { transform: scale(.9); opacity:.68; } to { transform: scale(1.08); opacity:1; } }

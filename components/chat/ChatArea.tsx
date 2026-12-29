@@ -1,13 +1,13 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ArrowDown, Search, Loader2, Globe,
 } from 'lucide-react';
 import { useAppStore, useActiveChat } from '@/lib/store';
-import { translate } from '@/lib/i18n';
 import { Welcome } from './Welcome';
 import { MessageBubble } from './MessageBubble';
 import { InputBar } from './InputBar';
@@ -15,17 +15,23 @@ import { useVoice } from '@/hooks/useVoice';
 import { useFileUpload } from '@/hooks/useFileUpload';
 import { VoicePlayer } from './VoicePlayer';
 import { useAppStore as useAppStoreForSettings } from '@/lib/store';
+import { TaskBar } from '@/components/agent/TaskCenter';
 import { AgentPanel } from '@/components/agent/AgentPanel';
 
 const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1];
 
 export function ChatArea() {
-  const { activeChatId, isStreaming, searchEngine, setIsWebExplorerOpen } = useAppStore();
-  const language = useAppStore(state => state.settings.language);
+  const { activeChatId, isStreaming, searchEngine, setIsWebExplorerOpen } = useAppStore(useShallow(state => ({
+    activeChatId: state.activeChatId,
+    isStreaming: state.isStreaming,
+    searchEngine: state.searchEngine,
+    setIsWebExplorerOpen: state.setIsWebExplorerOpen,
+  })));
   const activeChat = useActiveChat();
   const { speak, stopSpeaking, pauseSpeaking, resumeSpeaking, seek, skipBy, toggleMute, isMuted, voiceState } = useVoice();
   const { processFiles, isProcessing, processingName } = useFileUpload();
   const personality = useAppStoreForSettings(s => s.settings.personality);
+  const readMessage = useCallback((text:string) => speak(text,personality),[speak,personality]);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [showScrollDown, setShowScrollDown] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -114,7 +120,7 @@ export function ChatArea() {
             transition={{ duration: 0.18, ease: EASE_OUT }}
             className="pointer-events-none absolute left-1/2 top-4 z-20 -translate-x-1/2 rounded-full border border-cyan-300/20 bg-cyan-950/80 px-4 py-2 text-xs text-cyan-100 shadow-lg"
           >
-            {translate(language, 'chat.extracting')}{processingName ? `: ${processingName}` : '...'}
+            Extrayendo texto del archivo{processingName ? `: ${processingName}` : '...'}
           </motion.div>
         )}
       </AnimatePresence>
@@ -142,7 +148,7 @@ export function ChatArea() {
                   key={msg.id}
                   message={msg}
                   chatId={activeChatId!}
-                  onSpeak={(text: string) => speak(text, personality)}
+                  onSpeak={readMessage}
                 />
               ))}
 
@@ -234,6 +240,7 @@ export function ChatArea() {
       )}
 
       <AgentPanel />
+      <TaskBar />
 
       {/* Input */}
       <InputBar />

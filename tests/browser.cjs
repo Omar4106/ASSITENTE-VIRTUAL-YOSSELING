@@ -2,7 +2,7 @@
 const { chromium, webkit, firefox } = require('playwright');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const base = 'http://127.0.0.1:3247';
+const base = 'http://127.0.0.1:' + (process.env.YOSSELING_TEST_PORT || '3247');
 const variants = [
   [chromium, 1440, 900], [webkit, 390, 844], [firefox, 820, 1024], [chromium, 320, 640],
 ];

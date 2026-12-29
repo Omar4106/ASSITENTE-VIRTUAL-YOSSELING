@@ -1,5 +1,6 @@
 'use client';
 
+import { startGoogleLogin } from '@/lib/supabase/google-login';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -183,6 +184,10 @@ export function ConnectorsPanel() {
   const connectOAuth = async (id: string) => {
     setBusy(previous => ({ ...previous, ['oauth:' + id]: true }));
     try {
+      if (id === 'gmail' && (configs.calendar?.updatedAt || configs.gmail?.needs_reauth)) {
+        await startGoogleLogin();
+        return;
+      }
       const result = await fetch('/api/connectors/' + id + '/oauth/start', { cache: 'no-store' });
       const data = await result.json();
       if (!result.ok || !data.url) {
@@ -200,7 +205,7 @@ export function ConnectorsPanel() {
   const toggleConnector = async (id: string) => {
     const config = configs[id];
     if (!serverMode) return;
-    if (!config?.configured && (id === 'gmail' || id === 'github' || config?.custom)) {
+    if (!config?.configured && (id === 'calendar' || id === 'gmail' || id === 'github' || config?.custom)) {
       setExpanded(id);
       return;
     }
@@ -437,6 +442,7 @@ export function ConnectorsPanel() {
           const config = configs[connector.id] ?? { enabled: false, values: {} };
           const open = expanded === connector.id;
           const active = isConnectorConfigured(connector.id, configs);
+          const google = connector.id === 'gmail' || connector.id === 'calendar';
           const test = tests[connector.id];
           const toggleBusy = Boolean(busy[`toggle:${connector.id}`]);
           const saveBusy = Boolean(busy[`save:${connector.id}`]);
@@ -481,7 +487,7 @@ export function ConnectorsPanel() {
                       )}
                       {!active && (
                         <span className="flex items-center gap-0.5 rounded bg-amber-500/15 px-1 py-px text-[9px] font-medium text-amber-300">
-                          <AlertTriangle size={9} /> Configurar
+                          <AlertTriangle size={9} /> {config.needs_reauth ? 'Revisar permisos' : 'Configurar'}
                         </span>
                       )}
                       {connector.custom && (
@@ -537,21 +543,21 @@ export function ConnectorsPanel() {
                     </div>
                   )}
 
-                  {serverMode && (connector.id === 'gmail' || connector.id === 'github') && (
+                  {serverMode && (google || connector.id === 'github') && (
                     <div className="space-y-2 rounded-xl border border-cyan-200/15 bg-cyan-300/[.04] p-3">
                       {config.values.email && <p className="break-all text-xs text-cyan-100">{config.values.email}</p>}
                       <p className="text-xs leading-relaxed text-slate-300">
-                        {connector.id === 'gmail'
-                          ? 'Google pedirá permiso para leer y enviar correos. Yosseling te pedirá confirmar cada envío.'
+                        {google
+                          ? 'Tu inicio de sesión con Google conecta Gmail y Calendar. Cada envío o cambio requiere confirmación.'
                           : 'GitHub te pedirá permiso para acceder a tus repositorios, incluidos los privados.'}
                       </p>
-                      <button type="button" onClick={() => void connectOAuth(connector.id)} disabled={busy['oauth:' + connector.id]}
+                      <button type="button" onClick={() => void connectOAuth(google ? 'gmail' : connector.id)} disabled={busy['oauth:' + (google ? 'gmail' : connector.id)]}
                         className="min-h-11 w-full rounded-lg bg-cyan-100 px-3 text-sm font-semibold text-slate-950 disabled:opacity-60">
-                        {busy['oauth:' + connector.id] ? 'Abriendo…' : (config.configured ? 'Reconectar con ' : 'Conectar con ') + (connector.id === 'gmail' ? 'Google' : 'GitHub')}
+                        {busy['oauth:' + (google ? 'gmail' : connector.id)] ? 'Abriendo…' : (config.configured ? 'Reconectar con ' : 'Conectar con ') + (google ? 'Google' : 'GitHub')}
                       </button>
                     </div>
                   )}
-                  {serverMode && (
+                  {serverMode && connector.id !== 'calendar' && (
                     <details>
                       <summary className="cursor-pointer flex items-center gap-2 rounded border border-amber-500/30 bg-amber-500/[0.05] px-2.5 py-1.5 text-sm font-medium text-amber-300 transition-colors hover:bg-amber-500/[0.1]">
                         <span>Configuración manual / avanzada (opcional)</span>

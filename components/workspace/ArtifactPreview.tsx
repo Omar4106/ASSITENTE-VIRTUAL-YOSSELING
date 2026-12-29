@@ -1,5 +1,6 @@
 'use client';
 
+import { designs, aggregate, editableTables, type Design } from '@/lib/studio';
 import { useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { ChevronLeft, ChevronRight, Table2 } from 'lucide-react';
@@ -32,12 +33,17 @@ export function parseSlideDeck(markdown: string, fallbackTitle = 'Presentación'
 }
 
 interface SlideDeckPreviewProps {
+  page?: number;
+  navigate?: (page: number) => void;
+  dark?: string;
+  accent?: string;
+  effect?: 'fade' | 'push' | 'wipe' | 'none';
   content: string;
   title?: string;
   className?: string;
 }
 
-export function SlideDeckPreview({ content, title, className }: SlideDeckPreviewProps) {
+export function SlideDeckPreview({ content, title, className, page, navigate, dark, accent, effect = 'push' }: SlideDeckPreviewProps) {
   const deck = useMemo(() => parseSlideDeck(content, title || 'Presentación'), [content, title]);
   const [selectedIndex, setIndex] = useState(0);
   const [direction, setDirection] = useState(1);
@@ -45,7 +51,7 @@ export function SlideDeckPreview({ content, title, className }: SlideDeckPreview
   const containerRef = useRef<HTMLDivElement>(null);
   const slideCount = deck.slides.length;
 
-  const index = Math.min(selectedIndex, Math.max(0, slideCount - 1));
+  const index = Math.min(page ?? selectedIndex, Math.max(0, slideCount - 1));
 
   const goTo = (next: number) => {
     if (slideCount === 0) return;
@@ -53,6 +59,7 @@ export function SlideDeckPreview({ content, title, className }: SlideDeckPreview
     if (clamped === index) return;
     setDirection(clamped > index ? 1 : -1);
     setIndex(clamped);
+    navigate?.(clamped);
   };
 
   if (slideCount === 0) return null;
@@ -87,17 +94,17 @@ export function SlideDeckPreview({ content, title, className }: SlideDeckPreview
 
       <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden p-3 sm:p-5">
         <div className="relative h-full sm:h-auto sm:aspect-video w-full max-w-[1100px] max-h-full overflow-hidden rounded-2xl border border-white/10 shadow-[0_24px_80px_-24px_rgba(124,58,237,0.45)]">
-          <div aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_12%_8%,rgba(139,92,246,0.28),transparent_46%),radial-gradient(circle_at_92%_96%,rgba(34,211,238,0.18),transparent_42%),linear-gradient(135deg,#0f0b20_0%,#0a0a14_58%,#0b1220_100%)]" />
-          <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-[3px] bg-gradient-to-r from-violet-500 via-fuchsia-400 to-cyan-300" />
+          <div aria-hidden style={dark ? {background:'radial-gradient(ellipse at 95% 100%,#'+accent+'44,transparent 55%),#'+dark} : undefined} className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_12%_8%,rgba(139,92,246,0.28),transparent_46%),radial-gradient(circle_at_92%_96%,rgba(34,211,238,0.18),transparent_42%),linear-gradient(135deg,#0f0b20_0%,#0a0a14_58%,#0b1220_100%)]" />
+          <div aria-hidden style={{background:accent ? '#'+accent : undefined}} className="pointer-events-none absolute inset-x-0 top-0 h-[3px] bg-gradient-to-r from-violet-500 via-fuchsia-400 to-cyan-300" />
 
           <AnimatePresence mode="wait" initial={false} custom={direction}>
             <motion.div
               key={index}
               custom={direction}
-              initial={reduceMotion ? { opacity: 0 } : { opacity: 0, x: direction * 28 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={reduceMotion ? { opacity: 0 } : { opacity: 0, x: direction * -20 }}
-              transition={transition}
+              initial={effect === 'none' ? false : reduceMotion || effect === 'fade' ? {opacity:0} : {opacity:0, transform:effect === 'wipe' ? 'translateY(20px)' : 'translateX(' + direction*28 + 'px)'}}
+              animate={{ opacity: 1, transform:'translate(0px,0px)' }}
+              exit={{opacity:0}}
+              transition={effect === 'none' ? {duration:0} : transition}
               className="relative flex h-full w-full flex-col overflow-y-auto break-words px-[6%] py-[5.5%] text-white"
             >
               {isCover ? (
@@ -275,20 +282,25 @@ export function parseSpreadsheet(markdown: string): ParsedSheet[] {
 }
 
 interface SpreadsheetPreviewProps {
+  design?: Design;
   content: string;
   title?: string;
   className?: string;
 }
 
-export function SpreadsheetPreview({ content, title, className }: SpreadsheetPreviewProps) {
-  const sheets = useMemo(() => parseSpreadsheet(content), [content]);
+export function SpreadsheetPreview({ content, title, className, design='classic' }: SpreadsheetPreviewProps) {
+  const sheets = useMemo(() => {
+    const tables = editableTables(content);
+    return tables.length ? tables : parseSpreadsheet(content);
+  }, [content]);
+  const theme = designs[design];
   const [selectedSheet, setActive] = useState(0);
   const active = Math.min(selectedSheet, Math.max(0, sheets.length - 1));
   if (sheets.length === 0) return null;
   const sheet = sheets[active];
   const header = sheet.rows[0] ?? [];
   const body = sheet.rows.slice(1);
-  const columnCount = Math.max(header.length, ...body.map((row) => row.length), 1);
+  const columnCount = body.reduce((n,row) => Math.max(n,row.length),Math.max(header.length,1));
 
   return (
     <div className={cn('flex h-full min-h-0 flex-col bg-[#0a0b10]', className)}>
@@ -317,7 +329,7 @@ export function SpreadsheetPreview({ content, title, className }: SpreadsheetPre
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
         <table className="min-w-full border-collapse text-left text-[11px]">
-          <thead className="sticky top-0 z-10 bg-[#141722]">
+          <thead style={{background:'#'+theme.accent}} className="sticky top-0 z-10 bg-[#141722]">
             <tr>
               <th className="w-9 border-b border-r border-white/[0.08] bg-[#11131c] px-2 py-2 text-center font-mono text-[10px] font-normal text-slate-500">#</th>
               {Array.from({ length: columnCount }, (_, columnIndex) => (
@@ -329,10 +341,11 @@ export function SpreadsheetPreview({ content, title, className }: SpreadsheetPre
           </thead>
           <tbody>
             {body.map((row, rowIndex) => (
-              <tr key={rowIndex} className={rowIndex % 2 === 0 ? 'bg-[#0d0e15]' : 'bg-[#0b0c12]'}>
+              <tr key={rowIndex} style={{background:rowIndex % 2 ? '#'+theme.dark : '#'+theme.ink}} className={rowIndex % 2 === 0 ? 'bg-[#0d0e15]' : 'bg-[#0b0c12]'}>
                 <td className="border-b border-r border-white/[0.05] bg-[#10121a] px-2 py-1.5 text-center font-mono text-[10px] text-slate-600">{rowIndex + 1}</td>
                 {Array.from({ length: columnCount }, (_, columnIndex) => {
-                  const value = row[columnIndex] ?? '';
+                  const raw = row[columnIndex] ?? '';
+                  const value = raw.startsWith('=') ? aggregate(raw,sheet.rows)?.result.toLocaleString('es') ?? raw : raw;
                   const numeric = /^[-+]?[$€£]?\s?\d[\d.,]*\s?%?$/.test(value.trim());
                   return (
                     <td key={columnIndex} className={cn('max-w-[340px] truncate border-b border-r border-white/[0.05] px-3 py-1.5 text-slate-200', numeric && 'text-right font-mono text-emerald-100')} title={value}>

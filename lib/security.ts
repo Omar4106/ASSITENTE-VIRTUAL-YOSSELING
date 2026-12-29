@@ -168,7 +168,8 @@ export function getImageRateLimit(identifier: string) {
 
 // ── File Safety ────────────────────────────────────────────────────────────
 
-export const MAX_FILE_SIZE = 10 * 1024 * 1024;
+export const MAX_FILE_MB = 10;
+export const MAX_FILE_SIZE = MAX_FILE_MB * 1024 * 1024;
 export const MAX_TEXT_LENGTH = 120_000;
 
 const EXECUTABLE_EXTENSIONS = new Set([

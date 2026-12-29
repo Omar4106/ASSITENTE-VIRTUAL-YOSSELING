@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { googleStatus } from '@/src/connectors/server/google';
 import { getEnvVar } from '@/lib/env';
 import {
   listBuiltinConnectors,
@@ -59,9 +60,15 @@ export async function GET(request: NextRequest) {
     }
   }
 
+  const needsGoogleAuth = user && [...storedById.values()].some(item => item.values.googleSession === '1')
+    ? await googleStatus(user.id).catch(() => null) : null;
   const builtins = listBuiltinConnectors().map((definition) => {
     const stored = storedById.get(definition.id);
-    const configured = user ? Boolean(stored && isDefinitionConfigured(definition, stored.values).length === 0) : false;
+    const managed = stored?.values.googleSession === '1';
+    const needs_reauth = managed && (definition.id === 'gmail' || definition.id === 'calendar')
+      && Boolean(needsGoogleAuth?.(definition.id));
+    const configured = Boolean(user && stored && !needs_reauth && (!managed || needsGoogleAuth)
+      && isDefinitionConfigured(definition, stored.values).length === 0);
     const enabled = user ? Boolean(stored?.enabled) : false;
     const actions = publicActionInfo(definition);
     const descriptor = {
@@ -72,7 +79,8 @@ export async function GET(request: NextRequest) {
       badge: definition.badge,
       authType: definition.authType,
       custom: false,
-      callbackPath: `/api/connectors/callback/${definition.id}`,
+      callbackPath: managed || definition.id === 'calendar' ? '/auth/callback' : `/api/connectors/callback/${definition.id}`,
+      ...(managed ? { needs_reauth } : {}),
       requiresCredentials: definition.authType !== 'local' && definition.authFields.some((field) => !field.optional),
       authFieldKeys: definition.authFields.map((field) => field.key),
       // Para invitados `configured` es false porque la configuración vive en su navegador.
@@ -80,7 +88,7 @@ export async function GET(request: NextRequest) {
       configuredKnown: Boolean(user),
       enabled,
       active: configured && enabled,
-      missingAuthFields: user ? missingLabels(definition, stored?.values) : [],
+      missingAuthFields: needs_reauth ? ['Permisos de Google'] : user ? missingLabels(definition, stored?.values) : [],
       actionCount: actions.length,
       destructiveActionCount: actions.filter((action) => action.destructive).length,
       actionIds: actions.map((action) => action.id),

@@ -65,6 +65,7 @@ export interface Message {
 }
 
 export interface Chat {
+  workspaceFileId?: string;
   id: string;
   title: string;
   messages: Message[];
@@ -88,6 +89,8 @@ export type MemoryImportance = 'low' | 'medium' | 'high';
 export type MemoryType = 'temporal' | 'persistent' | 'preference';
 
 export interface MemoryItem {
+  localOnly?: boolean;
+  workspaceId?: string;
   id: string;
   title: string;
   content: string;
@@ -139,6 +142,7 @@ export interface AppSettings {
   showTokenCount: boolean;
   showResponseTime: boolean;
   memoryEnabled: boolean;
+  cloudMemory?: boolean;
   memoryAutoSave: boolean;
   personality: PersonalityStyle;
   /** Instrucciones libres del usuario que se añaden al prompt del sistema. */
@@ -166,18 +170,14 @@ export type WorkspacePanelTab =
   | 'exports';
 
 /** Archivo en el virtual file system del workspace */
-export type WorkspaceLanguage = 'typescript' | 'javascript' | 'jsx' | 'tsx' | 'css' | 'html' | 'json' | 'markdown' | 'py' | 'python'
-  | 'java' | 'go' | 'rust' | 'c' | 'cpp' | 'csharp' | 'sql' | 'bash' | 'yaml' | 'xml'
-  | 'docx' | 'xlsx' | 'pptx';
-
 export interface WorkspaceFile {
+  design?: import('@/lib/studio').Design;
+  transition?: import('@/lib/studio').Transition;
   id: string;
   chatId?: string;
   path: string;
   content: string;
-  binaryData?: string;
-  binaryMimeType?: string;
-  language: WorkspaceLanguage;
+  language: 'typescript' | 'javascript' | 'jsx' | 'tsx' | 'css' | 'html' | 'json' | 'markdown' | 'py' | 'python';
   type: 'component' | 'page' | 'style' | 'config' | 'route' | 'other';
   isModified: boolean;
   /** Tipo de artefacto cuando el archivo fue generado por Yosseling (PDF/DOCX/PPTX/XLSX/web). */

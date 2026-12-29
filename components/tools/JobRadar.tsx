@@ -24,7 +24,8 @@ import {
 } from 'lucide-react';
 import type { JobRadarResponse, JobSearchLink } from '@/lib/tools';
 
-const MAX_CV_BYTES = 10 * 1024 * 1024;
+import { MAX_FILE_SIZE, MAX_FILE_MB } from '@/lib/security';
+import { readPdfText } from '@/lib/attachment-reader';
 const JOB_RADAR_CACHE_PREFIX = 'yosseling-job-radar-v2:';
 const JOB_RADAR_CACHE_TTL_MS = 15 * 60 * 1000;
 
@@ -124,47 +125,6 @@ const PROFESSIONS = [
   'Marketing digital', 'Diseño gráfico', 'Gestión de proyectos',
   'Servicios generales', 'Otro',
 ];
-
-async function extractPdfText(file: File): Promise<string> {
-  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
-  const localWorkerSrc = '/pdf.worker.min.mjs';
-  const remoteWorkerSrc = `https://unpkg.com/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
-  const buffer = await file.arrayBuffer();
-
-  const openDocument = async (workerSrc: string) => {
-    pdfjs.GlobalWorkerOptions.workerSrc = workerSrc;
-    return pdfjs.getDocument({ data: new Uint8Array(buffer.slice(0)) }).promise;
-  };
-
-  let pdf: Awaited<ReturnType<typeof openDocument>>;
-  try {
-    pdf = await openDocument(localWorkerSrc);
-  } catch (localError) {
-    console.warn('[JobRadar] Local PDF worker failed; trying remote fallback:', localError);
-    try {
-      pdf = await openDocument(remoteWorkerSrc);
-    } catch (remoteError) {
-      console.error('[JobRadar] Remote PDF worker failed too:', remoteError);
-      throw new Error('No se pudo procesar el PDF. Vuelve a intentarlo o sube un archivo TXT con el texto del CV.');
-    }
-  }
-
-  const pages: string[] = [];
-  for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
-    const page = await pdf.getPage(pageNumber);
-    const content = await page.getTextContent();
-    pages.push(content.items.map((item) => ('str' in item ? item.str : '')).join(' '));
-  }
-  const text = pages
-    .join('\n')
-    .replace(/[ \t]+/g, ' ')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-  if (text.length < 30) {
-    throw new Error('El PDF no contiene texto seleccionable suficiente. Si es una imagen escaneada, conviértelo a TXT.');
-  }
-  return text;
-}
 
 function extractCandidateName(cvText: string): string {
   const lines = cvText
@@ -276,8 +236,8 @@ export function JobRadar() {
     setLetterCopyStatus('idle');
     clearCopyTimer();
 
-    if (file.size > MAX_CV_BYTES) {
-      setError('El CV supera el límite de 10 MB.');
+    if (file.size > MAX_FILE_SIZE) {
+      setError(`El CV supera el límite de ${MAX_FILE_MB} MB.`);
       return;
     }
 
@@ -291,8 +251,8 @@ export function JobRadar() {
 
     setIsReading(true);
     try {
-      const text = isPdf ? await extractPdfText(file) : await file.text();
-      const cleanedText = text.trim();
+      const text = isPdf ? await readPdfText(file, 100_000) : await file.slice(0, 400_000).text();
+      const cleanedText = text.trim().slice(0, 100_000);
       if (cleanedText.length < 30) {
         throw new Error('El CV no contiene texto suficiente (mínimo 30 caracteres).');
       }
@@ -454,7 +414,7 @@ export function JobRadar() {
               Analiza tu CV, detecta habilidades y brechas, prepara una carta editable y encuentra búsquedas orientativas en portales externos. No son ofertas verificadas.
             </p>
             <div className="mt-3 flex flex-wrap gap-1.5">
-              <span className="tools-chip" data-tone="cyan"><FileText size={12} /> PDF o TXT hasta 10 MB</span>
+              <span className="tools-chip" data-tone="cyan"><FileText size={12} /> PDF o TXT hasta {MAX_FILE_MB} MB</span>
               <span className="tools-chip" data-tone="green"><CheckCircle2 size={12} /> Procesado en tu navegador</span>
               <span className="tools-chip" data-tone="purple"><Sparkles size={12} /> Carta editable</span>
             </div>
@@ -511,7 +471,7 @@ export function JobRadar() {
               <span className="mt-0.5 block text-[11px] text-white/40">
                 {cvText
                   ? `Texto extraído: ${cvText.length.toLocaleString('es-ES')} caracteres`
-                  : 'Formatos admitidos: .pdf y .txt (máx. 10 MB)'}
+                  : `Formatos admitidos: .pdf y .txt (máx. ${MAX_FILE_MB} MB)`}
               </span>
             </span>
             {cvName && !isReading && (

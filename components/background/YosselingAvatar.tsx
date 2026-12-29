@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { motion, useAnimation, useMotionValue, useSpring } from 'framer-motion';
+import { motion, useReducedMotion, useAnimation, useMotionValue, useSpring } from 'framer-motion';
 
 interface Props {
   isListening: boolean;
@@ -12,6 +12,7 @@ interface Props {
 }
 
 export function YosselingAvatar({ isListening, isStreaming, isSpeaking, getMousePos, onChatChange }: Props) {
+  const reduced = useReducedMotion();
   const [blink, setBlink] = useState(false);
   const [smileActive, setSmileActive] = useState(false);
   const [tiltDir, setTiltDir] = useState(0);
@@ -25,6 +26,7 @@ export function YosselingAvatar({ isListening, isStreaming, isSpeaking, getMouse
   const eyeY = useSpring(eyeYMotion, { stiffness: 30, damping: 20 });
 
   useEffect(() => {
+    if (reduced || !getMousePos) return;
     const updateEyes = () => {
       const mouse = getMousePos?.() ?? { x: 0.5, y: 0.5 };
       eyeXMotion.set((mouse.x - 0.5) * 6);
@@ -33,23 +35,22 @@ export function YosselingAvatar({ isListening, isStreaming, isSpeaking, getMouse
     updateEyes();
     const interval = setInterval(updateEyes, 100);
     return () => clearInterval(interval);
-  }, [getMousePos, eyeXMotion, eyeYMotion]);
+  }, [reduced, getMousePos, eyeXMotion, eyeYMotion]);
 
   // Blink cycle
   useEffect(() => {
-    const scheduleBlink = () => {
-      const delay = 2500 + Math.random() * 4000;
-      return setTimeout(() => {
+    if (reduced) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const schedule = () => {
+      timer = setTimeout(() => {
         setBlink(true);
-        setTimeout(() => setBlink(false), 150);
-        scheduleBlink();
-      }, delay);
+        timer = setTimeout(() => { setBlink(false); schedule(); }, 150);
+      }, 2500 + Math.random() * 4000);
     };
-    const t = scheduleBlink();
-    return () => clearTimeout(t);
-  }, []);
+    schedule();
+    return () => clearTimeout(timer);
+  }, [reduced]);
 
-  // Smile when streaming
   useEffect(() => {
     const active = isStreaming || isSpeaking;
     const timer = setTimeout(() => setSmileActive(active), active ? 0 : 800);
@@ -58,22 +59,25 @@ export function YosselingAvatar({ isListening, isStreaming, isSpeaking, getMouse
 
   // Subtle head tilt cycle
   useEffect(() => {
-    const cycle = (): ReturnType<typeof setTimeout> => {
-      const dir = (Math.random() - 0.5) * 6;
-      setTiltDir(dir);
-      return setTimeout(cycle, 4000 + Math.random() * 3000);
+    if (reduced) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const schedule = () => {
+      timer = setTimeout(() => {
+        setTiltDir((Math.random() - 0.5) * 6);
+        schedule();
+      }, 4000 + Math.random() * 3000);
     };
-    const t = cycle();
-    return () => clearTimeout(t);
-  }, []);
+    schedule();
+    return () => clearTimeout(timer);
+  }, [reduced]);
 
   // Chat change — look away then back
   useEffect(() => {
-    if (!onChatChange) return;
+    if (reduced || !onChatChange) return;
     headControls.start({ x: 20, opacity: 0.8, transition: { duration: 0.4 } }).then(() =>
       headControls.start({ x: 0, opacity: 1, transition: { duration: 0.8, ease: 'easeOut' } })
     );
-  }, [headControls, onChatChange]);
+  }, [headControls, onChatChange, reduced]);
 
   const glowColor = isListening
     ? 'rgba(100,200,255,0.6)'
@@ -261,7 +265,7 @@ export function YosselingAvatar({ isListening, isStreaming, isSpeaking, getMouse
             {/* ── LEFT EYE ── */}
             <g>
               {/* Eye white */}
-              <ellipse cx="119" cy="152" rx="17" ry={blink ? 1.5 : 12} fill="white" />
+              <ellipse cx="119" cy="152" rx="17" ry={blink && !reduced ? 1.5 : 12} fill="white" />
               {/* Iris */}
               {!blink && <ellipse cx="119" cy="153" rx="11" ry="11" fill="url(#iris)" />}
               {/* Pupil */}

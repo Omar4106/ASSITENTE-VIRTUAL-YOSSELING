@@ -15,7 +15,7 @@ const IMP_COLORS: Record<MemoryImportance, string> = { low:'#B3B3B3', medium:'#F
 const TYPE_LABELS: Record<MemoryType, string> = { temporal:'Temporal', persistent:'Persistente', preference:'Preferencia' };
 
 export function MemoryPanel() {
-  const { memory, addMemoryItem, updateMemoryItem, deleteMemoryItem, clearMemory, duplicateMemoryItem, exportMemoryData, importMemoryData, memoryIndicator } = useAppStore();
+  const { workspaceFiles, activeWorkspaceFile, settings, updateSettings, memory, addMemoryItem, updateMemoryItem, deleteMemoryItem, clearMemory, duplicateMemoryItem, exportMemoryData, importMemoryData, memoryIndicator } = useAppStore();
 
   const [adding, setAdding] = useState(false);
   const [nTitle, setNTitle] = useState(''); const [nContent, setNContent] = useState('');
@@ -79,6 +79,10 @@ export function MemoryPanel() {
         </div>
       </div>
 
+      <label className="mx-3 my-2 flex items-start gap-2 text-xs text-slate-300">
+        <input type="checkbox" checked={settings.cloudMemory !== false} onChange={event => updateSettings({ cloudMemory: event.target.checked })} />
+        Usar recuerdos y perfil adaptativo en consultas a la nube. El historial del chat se envía por separado.
+      </label>
       <AnimatePresence>
         {memoryIndicator && (
           <motion.div initial={{opacity:0,y:-10}} animate={{opacity:1,y:0}} exit={{opacity:0,y:-10}}
@@ -160,6 +164,15 @@ export function MemoryPanel() {
                   </div>
                   <span className="text-xs font-medium text-white block truncate">{item.title}</span>
                   <p className="text-xs text-[#B3B3B3] line-clamp-2 mt-0.5">{item.content}</p>
+                  <div className="mt-2 flex flex-wrap gap-2 text-[11px] text-slate-300">
+                    <label className="flex items-center gap-1">
+                      <input type="checkbox" checked={!!item.localOnly} onChange={e => void updateMemoryItem(item.id,{localOnly:e.target.checked})}/> Solo motor local
+                    </label>
+                    {(!!activeWorkspaceFile || !!item.workspaceId) && <button type="button" className="text-violet-200 underline"
+                      onClick={() => void updateMemoryItem(item.id,{workspaceId:item.workspaceId ? undefined : activeWorkspaceFile ?? undefined})}>
+                      {item.workspaceId ? 'Desvincular · '+(workspaceFiles.find(f=>f.id === item.workspaceId)?.path ?? 'archivo anterior') : 'Usar solo con el archivo activo'}
+                    </button>}
+                  </div>
                   {item.tags.length>0 && (
                     <div className="flex items-center gap-1 mt-1 flex-wrap">
                       <Tag size={9} className="text-[#B3B3B3]/40"/>

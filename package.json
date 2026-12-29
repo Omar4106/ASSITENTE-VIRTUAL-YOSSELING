@@ -9,7 +9,8 @@
     "lint": "eslint app components hooks lib src proxy.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.cjs",
-    "test:browser": "node tests/browser.cjs && node tests/canvas-browser.cjs"
+    "test:browser": "node tests/browser.cjs && node tests/canvas-browser.cjs && node tests/studio-browser.cjs && node tests/stream-browser.cjs && node tests/followup-browser.cjs",
+    "android:sync": "node scripts/offline-android.cjs && cap sync android"
   },
   "dependencies": {
     "@capacitor/android": "^8.5.3",
@@ -96,7 +97,9 @@
     "zod": "^4.6.7",
     "zustand": "^5.0.14",
     "docx": "^9.15.3",
-    "exceljs": "^4.4.0"
+    "exceljs": "^4.4.0",
+    "@capacitor/local-notifications": "^8.3.2",
+    "pdf-lib": "^1.17.1"
   },
   "devDependencies": {
     "@next/bundle-analyzer": "^16.5.3",

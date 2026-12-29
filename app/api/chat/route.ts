@@ -1,4 +1,5 @@
 ﻿import { NextRequest, NextResponse } from 'next/server';
+import { modelOrder } from '@/lib/model-routing';
 import {
   freeLlmAuthHeaders,
   getFreeLlmApiConfig,
@@ -135,6 +136,7 @@ function withConnectorToolsHeader(response: Response, tools: string[]): Response
   headers.set('X-Connector-Tools', tools.slice(-5).join(','));
   return new Response(response.body, { status: response.status, headers });
 }
+
 
 async function callGateway(params: {
   messages: Array<{ role: 'user' | 'assistant' | 'system'; content: string }>;
@@ -424,12 +426,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'La pasarela de IA no está disponible.' }, { status: 503 });
     }
     // Respect the server's catalogue. Never forward a client-supplied model ID.
-    const config = {
-      ...gatewayConfig,
-      model: body.autoRoute === true
-        ? (process.env.FREELLMAPI_AUTO_MODEL?.trim() || gatewayConfig.model)
-        : (process.env.FREELLMAPI_FAST_MODEL?.trim() || gatewayConfig.model),
-    };
+    const candidates = modelOrder(safeMessages.at(-1)?.content ?? '', safeMessages.reduce((n, m) => n + m.content.length, 0), gatewayConfig.model, body.autoRoute === true);
+    const config = { ...gatewayConfig, model: candidates[0] };
 
     const personality = normalizePersonality(body.personality);
     const memoryContext = typeof body.memoryContext === 'string' ? body.memoryContext.slice(0, 50_000) : undefined;
@@ -477,16 +475,23 @@ export async function POST(req: NextRequest) {
 
     for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
       const allowTools = round < MAX_TOOL_ROUNDS;
-      const gateway = await callGateway({
+      const requestModel = () => callGateway({
         messages: conversation,
         config,
         temperature: typeof temperature === 'number' && Number.isFinite(temperature) ? temperature : undefined,
         signal: req.signal,
       });
+      let gateway = await requestModel();
+      // Never replay tool actions. Only retry an unstarted completion.
+      while (!gateway.ok && [429, 502, 503, 504].includes(gateway.status) && candidates.length > 1 && !req.signal.aborted) {
+        candidates.shift();
+        config.model = candidates[0];
+        gateway = await requestModel();
+      }
       if (!gateway.ok) {
         if (executedTools.length > 0) {
           // Ya se ejecutó una herramienta: no se pierde el resultado, se devuelve un mensaje claro.
-          const notice = `La acción se ejecutó, pero no pude redactar la respuesta final (${gateway.message}). Revisa el resultado en el conector o inténtalo de nuevo.`;
+          const notice = 'No pude terminar la respuesta. Resultados de las herramientas — ' + executedTools.join(', ') + '.';
           const stream = new ReadableStream<Uint8Array>({
             start(controller) {
               controller.enqueue(ENCODER.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: notice } }] })}\n\n`));
@@ -516,7 +521,7 @@ export async function POST(req: NextRequest) {
         user,
         req,
       });
-      executedTools.push(`${call.tool}:${call.action}`);
+      executedTools.push(`${call.tool}:${call.action} (${outcome.ok ? 'ok' : 'pendiente'})`);
 
       const assistantEcho = inspected.rawContent.trim().slice(0, 4000)
         || JSON.stringify({ tool: call.tool, action: call.action, args: call.args, needs_confirmation: call.needsConfirmation });

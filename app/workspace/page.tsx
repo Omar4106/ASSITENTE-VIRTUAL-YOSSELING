@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { X } from 'lucide-react';
 import { ChatArea } from '@/components/chat/ChatArea';
+import { VisualStudio } from '@/components/workspace/VisualStudio';
 import { WorkspaceCanvas } from '@/components/workspace/WorkspaceCanvas';
 import { useAppStore } from '@/lib/store';
 
@@ -44,6 +45,7 @@ export default function WorkspacePage() {
 
   return (
     <main className="flex h-dvh w-full overflow-hidden bg-[#0d0e14] text-white">
+      <VisualStudio />
       {!chatCollapsed && (
         <section className="min-w-0 w-[28%] shrink-0 border-r border-white/[0.07] max-md:absolute max-md:inset-0 max-md:z-10 max-md:w-full max-md:bg-[#0d0e14]">
           <ChatArea />

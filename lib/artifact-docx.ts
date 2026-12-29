@@ -1,3 +1,4 @@
+import { designs, type Design } from '@/lib/studio';
 import JSZip from 'jszip';
 import { escapeHtml } from '@/lib/artifacts';
 import { exportSourceToMarkdown, parseMarkdownBlocks, stripInlineMd, type ExportSource } from '@/lib/artifact-markdown';
@@ -30,7 +31,8 @@ function run(text: string, options: TextOptions, underline = false) {
 }
 
 // Solo relaciones HTTP(S) insertadas por el usuario. Sin HTML activo, macros o imágenes remotas.
-export async function makeDocx(input: ExportSource): Promise<Blob> {
+export async function makeDocx(input: ExportSource, design: Design = 'classic'): Promise<Blob> {
+  const palette = designs[design];
   const zip = new JSZip();
   const links: string[] = [];
   const paragraph = (text: string, options: TextOptions = {}) => {
@@ -45,7 +47,7 @@ export async function makeDocx(input: ExportSource): Promise<Blob> {
         if (match[5] && !match[3]) {
           const id = 'link' + links.length;
           links.push(`<Relationship Id="${id}" Type="${rel}/hyperlink" Target="${xmlText(match[5])}" TargetMode="External"/>`);
-          runs.push(`<w:hyperlink r:id="${id}">${run(match[4], { ...options, color: '5532A2' }, true)}</w:hyperlink>`);
+          runs.push(`<w:hyperlink r:id="${id}">${run(match[4], { ...options, color: palette.accent }, true)}</w:hyperlink>`);
         } else {
           runs.push(run(match[1] || match[2] || match[4] || match[6] || '', {
             ...options, bold: options.bold || Boolean(match[1] || match[2]), code: Boolean(match[6]),
@@ -56,6 +58,7 @@ export async function makeDocx(input: ExportSource): Promise<Blob> {
     }
     if (offset < text.length) runs.push(run(text.slice(offset), options));
     return `<w:p><w:pPr>${heading ? '<w:keepNext/>' : ''}
+      ${heading === 1 && design !== 'classic' ? '<w:pBdr><w:bottom w:val="single" w:sz="18" w:space="8" w:color="' + palette.accent + '"/></w:pBdr><w:shd w:fill="' + palette.tint + '"/>' : ''}
       <w:spacing w:before="${heading ? 220 : 0}" w:after="140" w:line="276" w:lineRule="auto"/>
       ${heading ? '<w:outlineLvl w:val="' + (heading - 1) + '"/>' : ''}
       </w:pPr>${runs.join('')}</w:p>`;
@@ -64,12 +67,12 @@ export async function makeDocx(input: ExportSource): Promise<Blob> {
   const blocks = parseMarkdownBlocks(exportSourceToMarkdown(input.content));
   const first = blocks[0];
   const title = first?.type === 'heading' && first.level === 1 ? stripInlineMd(first.text) : input.title;
-  const body = [paragraph(title, { size: 44, bold: true, color: '312E81', heading: 1 })];
+  const body = [paragraph(title, { size: 44, bold: true, color: palette.ink, heading: 1 })];
   for (const block of blocks) {
     switch (block.type) {
       case 'heading':
         if (block !== first || block.level !== 1) {
-          body.push(paragraph(block.text, { size: block.level < 3 ? 32 : 26, bold: true, color: '5532A2', heading: block.level }));
+          body.push(paragraph(block.text, { size: block.level < 3 ? 32 : 26, bold: true, color: palette.accent, heading: block.level }));
         }
         break;
       case 'paragraph':
@@ -79,13 +82,13 @@ export async function makeDocx(input: ExportSource): Promise<Blob> {
         block.items.forEach((item, i) => body.push(paragraph(`${block.ordered ? i + 1 + '.' : '•'}  ${item}`)));
         break;
       case 'quote':
-        body.push(paragraph(block.text, { color: '5532A2' }));
+        body.push(paragraph(block.text, { color: palette.accent }));
         break;
       case 'code':
         for (const line of block.text.split('\n')) body.push(paragraph(line, { size: 20, code: true }));
         break;
       case 'hr':
-        body.push(paragraph('—', { color: '5532A2' }));
+        body.push(paragraph('—', { color: palette.accent }));
         break;
       case 'table': {
         const columns = block.rows[0].length;
@@ -95,7 +98,7 @@ export async function makeDocx(input: ExportSource): Promise<Blob> {
         block.rows.forEach((row, index) => {
           body.push(index === 0 ? '<w:tr><w:trPr><w:tblHeader/></w:trPr>' : '<w:tr>');
           for (let col = 0; col < columns; col++) {
-            body.push(`<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/><w:shd w:fill="${index === 0 ? 'EDE9FE' : index % 2 ? 'FAFAFE' : 'FFFFFF'}"/></w:tcPr>`,
+            body.push(`<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/><w:shd w:fill="${index === 0 ? palette.tint : index % 2 ? 'FAFAFE' : 'FFFFFF'}"/></w:tcPr>`,
               paragraph(row[col] || '', { size: 20, bold: index === 0 }), '</w:tc>');
           }
           body.push('</w:tr>');

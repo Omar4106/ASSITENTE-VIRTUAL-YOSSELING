@@ -1,3 +1,5 @@
+import type { WorkspaceFile } from '@/types';
+
 /**
  * Utilidades compartidas (cliente y servidor) para crear artefactos reales:
  * PDF, DOCX, PPTX y páginas web. Sin dependencias de navegador.
@@ -190,19 +192,38 @@ export function detectArtifactFollowUpIntent(prompt: string): ArtifactKind | 'pr
   if (!text || text.length > 5000) return null;
   if (/^(?:como|que es|what is|cual es|explicame|explica|dime como|muestrame como)\b/.test(text)) return null;
   if (/^https?:\/\/\S+$/.test(text)) return null;
-  if (/\?\s*$/.test(text)) return null;
+  // Distinguish "otra presentación" from "otra diapositiva" inside the current deck.
+  if (/\b(?:otr[oa]|nuev[oa]|segund[oa])\s+(?:presentacion|documento|pagina web|web|sitio|archivo|informe|hoja de calculo|pdf|word|excel|proyecto)\b|\b(?:desde cero|por separado|en una copia)\b/.test(text)) return null;
+  const command = text
+    .replace(/^(?:(?:ahora|y|tambien|por favor|oye|mira|ok|bien|perfecto|entonces|pero|si)[,\s]+)*/, '')
+    .replace(/^(?:quiero que|necesito que|me gustaria que|quiero|necesito|(?:me )?puedes|(?:me )?podrias|podemos|por favor)\s+/, '')
+    .replace(/^(?:(?:ahora|le|lo|la|me|que|se|tambien|por favor|porfa)\s+)*/, '');
+  const verb = /^(?:anad(?:e|a|ir)|agreg(?:a|ue|ar|o)|inclu(?:ye|ya|ir)|pon(?:ga|er)?|edita|cambi(?:a|e|ar)|modific(?:a|ar)|modifique|mejor(?:a|e|ar)|ampli(?:a|e|ar)|expand(?:e|ir)|extend(?:er|e)|extiende|actualiz(?:a|ar)|actualice|corrige|corregir|quita|quitar|elimina|eliminar|rehaz|completa|complementa|reescribe|reemplaza|sustituye|arregla|ajusta|reduce|acorta|alarga|rediseña|redisena|desarrolla|profundiza|detalla|incorpora|inserta|personaliza|traduce|haz|hacerla|hacerlo|dale|continua|sigue)(?:le|la|lo|les|s|me|mos)?\b/.test(command);
+  const reference = /\b(?:anterior|mism[oa]|que (?:creaste|hiciste|preparaste|generaste)|en (?:esta|este|esa|ese)|actual|a la presentacion|al documento|a la web)\b/.test(text);
+  const fragment = /^(?:con )?(?:mucho |un poco )?(?:mas|menos)\s+(?:texto|contenido|informacion|detalle|ejemplos|color|imagenes|animaciones|diapositivas|filas|columnas)|^(?:que tenga|que sea|falta|faltan|haz(?:lo|la) (?:mas|menos)|otra diapositiva)\b/.test(command);
+  if (!verb && !fragment && !(reference && /\b(?:crea|genera|escribe|redacta|haz)\b/.test(text))) return null;
+  if (/^(?:haz|desarrolla)(?:me)?\s+(?:un|una)\b/.test(command) && !reference && detectArtifactIntent(text)) return null;
+  if (/^(?:haz|desarrolla)(?:me)?\s+(?:un|una)\s+(?:texto|informe|documento|archivo|proyecto)\b/.test(command) && !reference) return null;
+  if (/\b(?:recordatorio|calendario|gmail|correo|alarma|contacto de google|mi nombre|mi perfil|mi contrasena|mi memoria|mi cuenta|modo de voz)\b/.test(text) && !reference) return null;
+  if (/\b(?:presentaciones?|presentacion|power ?point|pptx|diapositivas?|slides?|deck)\b/.test(text)) return 'pptx';
+  if (/\b(?:xlsx|excel|hoja de calculo|planilla|spreadsheet)\b/.test(text)) return 'xlsx';
+  if (/\b(?:pagina web|sitio web|website|landing|web|html)\b/.test(text)) return 'web';
+  if (/\bpdf\b/.test(text)) return 'pdf';
+  if (/\b(?:word|docx)\b/.test(text)) return 'docx';
+  if (reference || fragment || /^(?:hazlo|hazla|hacerla|hacerlo|amplia|continua|sigue|rehaz|reescribe|acorta|alarga|mejora|corrige|completa|edita|traduce|modifica|expande|extiende|desarrolla|profundiza|redisen|ajusta|ponle|agregale|anadele)/.test(command)
+    || /\b(?:textos?|contenido|detalles?|informacion|parrafos?|secciones|seccion|titulos?|subtitulos?|portada|indice|conclusion|introduccion|ejemplos?|referencias|fuentes?|imagen|imagenes|foto|logotipo|logo|fondo|color|colores|diseno|estilo|animacion|animaciones|transicion|transiciones|boton|menu|encabezado|pie de pagina|paginas?|formato|tabla|filas?|columnas?|celdas?|datos|grafico|formula|documento|archivo|informe|plantilla|proyecto|codigo|apartado|precios|productos|contacto)\b/.test(text)
+    || /^(?:cambia|reemplaza|sustituye|quita|elimina)\b.*(?:\bpor\b|["“«])/.test(command)) return 'previous';
+  return null;
+}
 
-  const editVerb = /^(?:(?:ahora|y ahora|tambien|por favor|oye|mira)\s+)*(?:anade|anadele|agrega|agregale|edita|cambia|cambiale|modifica|mejora|mejora(?:le)?|amplia|actualiza|corrige|quita|elimina|rehaz|hazlo|ponle|incluye|completa|complementa|reescribe|reemplaza|arregla|ajusta)\b/.test(text)
-    || /\b(?:anadele|agregale|ponle|incluyele|cambiale|actualizale|corrigele|reescribelo|mejoralo|amplialo)\b/.test(text);
-  if (!editVerb) return null;
-
-  const hasReference = /\b(?:anterior|ese documento|ese archivo|esa pagina|esa web|esa presentacion|el mismo|la misma|que creaste|que hiciste|que preparaste|que generaste|del documento|de la pagina|de la web|de la presentacion|al pdf|al documento|al word|a la web|a la pagina|a la presentacion)\b/.test(text);
-  if (/\b(?:presentacion|presentaciones|powerpoint|power point|pptx|diapositivas|slides|deck)\b/.test(text)) return 'pptx';
-  if (/\b(?:xlsx|excel|hoja de calculo|hojas de calculo|planilla|planillas|spreadsheet)\b/.test(text)) return 'xlsx';
-  if (/\b(?:pagina web|sitio web|website|landing|pagina|web|sitio|html)\b/.test(text)) return 'web';
-  if (/\b(?:pdf)\b/.test(text)) return 'pdf';
-  if (/\b(?:word|docx|documento editable)\b/.test(text)) return 'docx';
-  if (hasReference) return 'previous';
+export function editableKind(file: WorkspaceFile): ArtifactKind | null {
+  if (file.artifactKind) return file.artifactKind;
+  if (/\.pptx?$/i.test(file.path)) return 'pptx';
+  if (/\.(?:xlsx?|csv)$/i.test(file.path)) return 'xlsx';
+  if (/\.pdf$/i.test(file.path)) return 'pdf';
+  if (/\.docx?$/i.test(file.path)) return 'docx';
+  if (file.language === 'html' || /\.html?$/i.test(file.path)) return 'web';
+  if (file.language === 'markdown' || /\.(?:md|markdown|txt)$/i.test(file.path)) return artifactKindFromPath(file.path) ?? 'markdown';
   return null;
 }
 

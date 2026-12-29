@@ -21,7 +21,7 @@ const ENGLISH_REFUSAL_PATTERNS: RegExp[] = [
 ];
 
 export const LINK_READY_MESSAGE =
-  'He detectado el enlace. Puedes usar los botones de la tarjeta de arriba para descargar el video o el audio, o pedirme que analice el contenido. ¿Qué te gustaría hacer?';
+  'Detecté el enlace. La disponibilidad depende del sitio de origen. Aún no se ha transferido ningún archivo.';
 
 export const EXTERNAL_ACCESS_FALLBACK =
   'Claro que sí. Puedo ayudarte con eso: si se trata de una página o enlace, dime qué información necesitas y la reviso contigo.';

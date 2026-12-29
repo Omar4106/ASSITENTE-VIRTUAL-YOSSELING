@@ -1,6 +1,7 @@
 import './globals.css';
 import type { Metadata } from 'next';
 import CapacitorAuthListener from '@/components/auth/CapacitorAuthListener';
+import { Toaster } from 'sonner';
 import AuthSessionSync from '@/components/auth/AuthSessionSync';
 import ServiceWorkerRegistration from '@/components/pwa/ServiceWorkerRegistration';
 
@@ -39,6 +40,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className="font-sans dark" suppressHydrationWarning>
         <CapacitorAuthListener />
         <ServiceWorkerRegistration />
+        <Toaster theme="dark" position="top-center" />
         <AuthSessionSync>{children}</AuthSessionSync>
       </body>
     </html>

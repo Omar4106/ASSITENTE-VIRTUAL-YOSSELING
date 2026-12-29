@@ -1,4 +1,4 @@
-import { oauthClient } from '../server/oauth';
+import { createGoogleClient } from '../server/google';
 
 import {
   asRecord,
@@ -34,50 +34,14 @@ function base64Url(value: string): string {
     .replace(/=+$/, '');
 }
 
-async function refreshGmailAccessToken(refreshToken: string, signal?: AbortSignal): Promise<string> {
-  const { id: googleClientId, secret: googleClientSecret } = oauthClient('gmail');
-  if (!googleClientId || !googleClientSecret) {
-    throw new Error('Faltan GOOGLE_OAUTH_CLIENT_ID/SECRET para refrescar el token.');
+type MailPart = { mimeType?: string; body?: { data?: string }; filename?: string; parts?: MailPart[] };
+
+function readText(part?: MailPart, depth = 0): string {
+  if (!part || depth > 8 || part.filename) return '';
+  if (part.body?.data && part.mimeType === 'text/plain') {
+    return Buffer.from(part.body.data.slice(0, 32000), 'base64url').toString('utf8').slice(0, 8000);
   }
-
-  const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST', signal, cache: 'no-store', redirect: 'error',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      client_id: googleClientId,
-      client_secret: googleClientSecret,
-      grant_type: 'refresh_token',
-      refresh_token: refreshToken,
-    }),
-  });
-
-  if (!tokenResponse.ok) {
-    const errorData = await tokenResponse.json().catch(() => ({}));
-    throw new Error(`Error al refrescar token de Gmail: ${errorData.error ?? 'unknown error'}`);
-  }
-
-  const tokenData = await tokenResponse.json();
-  if (!tokenData.access_token) {
-    throw new Error('El refresco de token no devolvió access_token.');
-  }
-
-  return tokenData.access_token;
-}
-
-// Un solo intento de renovación incluso con varias lecturas concurrentes.
-function createGmailClient(accessToken: string, refreshToken: string, signal?: AbortSignal) {
-  let refreshed: Promise<string> | undefined;
-  const renew = () => refreshed ??= refreshGmailAccessToken(refreshToken, signal);
-  return async function request(path: string, init?: RequestInit) {
-    const send = (token: string) => fetch('https://gmail.googleapis.com/gmail/v1/users/me/' + path, {
-      ...init, signal, cache: 'no-store', redirect: 'error',
-      headers: { Authorization: 'Bearer ' + token, ...(init?.headers ?? {}) },
-    });
-    const first = accessToken && !refreshed;
-    const response = await send(first ? accessToken : await renew());
-    if (response.status === 401 && refreshToken && first) return send(await renew());
-    return response;
-  };
+  return (part.parts ?? []).slice(0, 30).map(p => readText(p, depth + 1)).filter(Boolean).join('\n').slice(0, 8000);
 }
 
 const emailPattern = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
@@ -95,8 +59,8 @@ export async function executeGmail(
 
     if (!emailPattern.test(email)) return failResult('Comprueba el correo de Gmail del conector.', 'NOT_CONFIGURED', 400);
     const refreshToken = str(ctx.credentials.refreshToken);
-    const oauth = Boolean(accessToken || refreshToken);
-    const gmailApi = createGmailClient(accessToken, refreshToken, ctx.signal);
+    const oauth = Boolean(accessToken || refreshToken || ctx.credentials.googleSession);
+    const gmailApi = createGoogleClient('gmail', ctx);
 
     if (action === 'test') {
       if (oauth) {
@@ -132,6 +96,7 @@ export async function executeGmail(
         if (!response.ok) {
           return failResult(`Gmail rechazó el envío: ${data.error?.message ?? response.status}`, 'UPSTREAM_ERROR', 502);
         }
+        if (!data.id?.trim()) return failResult('Gmail no devolvió el identificador. Revisa Enviados antes de repetir la operación.', 'UPSTREAM_ERROR', 502);
         return okResult(`Correo enviado a ${to} con asunto «${subject}» (Gmail API).`, {
           data: { id: data.id, to, subject },
         });
@@ -141,8 +106,28 @@ export async function executeGmail(
       }
       const { sendViaGmailSmtp } = await getSmtpModule();
       await sendViaGmailSmtp(email, appPassword, to, subject, body);
-      return okResult(`Correo enviado a ${to} con asunto «${subject}» desde ${email}.`, {
+      return okResult(`El servidor SMTP aceptó el mensaje para ${to} desde ${email}.`, {
         data: { to, subject },
+      });
+    }
+
+    if (action === 'read_message' || action === 'mark_read') {
+      if (!oauth) return failResult('Inicia sesión con Google para leer tus mensajes.', 'GOOGLE_REAUTH', 403);
+      const id = str(params.id);
+      if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id)) return failResult('Indica el identificador del correo.', 'INVALID_ARGUMENT', 400);
+      const path = 'messages/' + id;
+      if (action === 'mark_read') {
+        const response = await gmailApi(path + '/modify', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ removeLabelIds: ['UNREAD'] }),
+        });
+        return response.ok ? okResult('Correo marcado como leído.') : failResult('No pude actualizar el correo.');
+      }
+      const response = await gmailApi(path + '?format=full');
+      if (!response.ok) return failResult('No pude abrir ese mensaje.');
+      const message = await response.json();
+      const text = readText(message.payload);
+      return okResult(text ? 'Mensaje de Gmail leído.' : 'Solo hay una vista previa de este mensaje.', {
+        data: { id, text: text || String(message.snippet || '').slice(0, 1000), previewOnly: !text },
       });
     }
 
@@ -178,7 +163,7 @@ export async function executeGmail(
           const headers = message.payload?.headers ?? [];
           const header = (name: string) => headers.find((item) => item.name.toLowerCase() === name.toLowerCase())?.value ?? '';
           return {
-            from: header('From'),
+            id, from: header('From'),
             subject: header('Subject') || '(sin asunto)',
             date: header('Date'),
             snippet: (message.snippet ?? '').slice(0, 140),

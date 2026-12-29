@@ -1,14 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useCallback } from 'react';
-import { useMounted } from '@/hooks/useMounted';
 import { motion, useReducedMotion } from 'framer-motion';
 import { useAppStore } from '@/lib/store';
 import { NebulaCanvas } from './NebulaCanvas';
 import { ParticleField } from './ParticleField';
 
 export function CinematicBackground() {
-  const isMounted = useMounted();
   const isStreaming = useAppStore((s) => s.isStreaming);
   const isListening = useAppStore((s) => s.isListening);
   const animatedBackground = useAppStore((s) => s.settings.animatedBackground);
@@ -17,10 +15,9 @@ export function CinematicBackground() {
   const mouseRef = useRef({ x: 0.5, y: 0.5 });
   const getMousePos = useCallback(() => mouseRef.current, []);
 
-
   // Track mouse position normalized 0-1
   useEffect(() => {
-    if (!isMounted) return;
+    if (!animatedBackground || reduceMotion) return;
     const handler = (e: MouseEvent) => {
       mouseRef.current = {
         x: e.clientX / window.innerWidth,
@@ -29,13 +26,11 @@ export function CinematicBackground() {
     };
     window.addEventListener('mousemove', handler, { passive: true });
     return () => window.removeEventListener('mousemove', handler);
-  }, [isMounted]);
-
-  if (!isMounted) return null;
+  }, [animatedBackground, reduceMotion]);
 
   return (
     <div className="fixed inset-0 overflow-hidden" style={{ zIndex: 0, pointerEvents: 'none' }} aria-hidden="true">
-      {animatedBackground && (
+      {animatedBackground && !reduceMotion && (
         <>
           {/* Layer 1 — Nebula / deep space */}
           <NebulaCanvas isListening={isListening} isStreaming={isStreaming} />

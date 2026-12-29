@@ -15,11 +15,15 @@ function fixture({ loggedIn = true, mode = 'online', reply } = {}) {
     },
   });
   const { useAppStore: store } = load('lib/store.ts', {
+    './chat-artifacts': load('lib/chat-artifacts.ts',{'./artifacts':{},'./response-sanitizer':{}}),
+    './chat-session': load('lib/chat-session.ts'),
     zustand: require('zustand'), 'zustand/middleware': require('zustand/middleware'),
     '@/lib/artifacts': {}, '@/lib/artifact-templates': {}, '@/lib/connectors': {},
     '@/lib/illustrations': {}, '@/lib/agents': {}, '@/lib/memory': {}, '@/lib/response-sanitizer': {},
     '@/lib/ai-config': { getDefaultModel: () => ({ id: 'fixture', provider: 'auto' }) },
     '@/lib/db': { DEFAULT_SETTINGS: {}, saveChat: async chat => saves.push(chat) },
+    '@/lib/routines': {}, '@/lib/media-evidence': load('lib/media-evidence.ts'), '@/lib/agent-plan': {},
+    '@/lib/social-links': {}, '@/lib/download-queue': {}, '@/lib/task-panel': {}, '@/lib/task-notice': {},
     '@/lib/chat-media': media, '@/lib/yosseling-engine': { getRuntimeMode: () => mode },
   });
   if (loggedIn) store.setState({ authUser: { id: 'fixture' } });

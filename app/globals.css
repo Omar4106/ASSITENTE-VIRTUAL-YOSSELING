@@ -1070,6 +1070,7 @@ main {
   background:linear-gradient(135deg,#8563fb36,#6fcbff13); border-radius:18px;
 }
 .chat-composer .composer-shell {
+  container-type:inline-size;
   border-color:#cab3ff45; border-radius:24px;
   background:linear-gradient(120deg,#191629e8,#0d1021eb); padding: 2px;
 }
@@ -1078,6 +1079,14 @@ main {
 .chat-composer textarea::placeholder { color:#b9b6ca; }
 .chat-composer > p { color:#c6c2d3; font-size:11px; }
 .chat-composer .composer-tools { padding-bottom:10px; }
+.composer-tools > div:first-child { flex-wrap:wrap; }
+/* El panel del chat se estrecha al abrir Canvas incluso en pantallas grandes. */
+@container (max-width: 720px) {
+  .composer-tools > div:nth-child(2) { position:static; grid-column:span 2; transform:none; }
+}
+@container (min-width: 721px) {
+  .composer-tools:has(#agent-role-select) > div:nth-child(2) { position:static; grid-column:span 2; transform:none; }
+}
 :is(.daily-dialog, .app-bar, .welcome-cards, .chat-composer) :is(a,button,select,input):focus-visible {
   outline: 2px solid #9ee6ff; outline-offset: 2px;
 }
@@ -1160,4 +1169,15 @@ main:has(.app-sidebar) .app-bar .app-wordmark { display:none; }
 @media (max-width: 365px) {
   .app-bar .model-switch { max-width: 81px; }
   .app-bar .model-switch > svg { display: none; }
+}
+
+/* Confirmar la llegada de archivos y resultados sin mover el resto del chat. */
+.media-arrive, .media-frame {
+  transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out);
+  @starting-style { opacity: 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  @starting-style {
+    .media-arrive, .media-frame { transform: translateY(5px); }
+  }
 }

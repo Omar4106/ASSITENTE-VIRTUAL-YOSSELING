@@ -6,7 +6,8 @@ const MAX_SOURCE_IMAGE_BYTES = 8 * 1024 * 1024;
 export function createServerFalClient() {
   const credentials =
     getEnvVar('FAL_KEY') ??
-    getEnvVar('FAL_API_KEY');
+    getEnvVar('FAL_API_KEY') ??
+    getEnvVar('AI_HORDE_API_KEY');
   return credentials ? createFalClient({ credentials }) : null;
 }
 
@@ -39,7 +40,7 @@ export function validateFalMediaUrl(value: unknown): string | null {
     const url = new URL(value);
     const isFalHost = url.hostname === 'fal.media' || url.hostname.endsWith('.fal.media');
     const isGoogleStorage = url.hostname === 'storage.googleapis.com';
-    return url.protocol === 'https:' && !url.username && !url.password && (!url.port || url.port === '443') && (isFalHost || isGoogleStorage) ? url.toString() : null;
+    return url.protocol === 'https:' && (isFalHost || isGoogleStorage) ? url.toString() : null;
   } catch {
     return null;
   }

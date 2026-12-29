@@ -7,6 +7,8 @@ export interface ExtractResult {
   extension?: string;
   /** Aviso opcional en español cuando el formato solicitado no existe de forma nativa. */
   note?: string;
+  /** Token temporal para servir un archivo generado por el servidor a través de media-proxy. */
+  mediaToken?: string;
 }
 
 export type MediaFormat = 'mp4' | 'mp3';

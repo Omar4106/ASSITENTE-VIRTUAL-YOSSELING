@@ -3,6 +3,7 @@ import type { AttachedFile, ImageGenerationProvider, Message } from '@/types';
 type Mode = 'image' | 'edit-image' | 'audio' | 'video';
 type Options = {
   mediaMode?: Mode;
+  localRender?: boolean;
   imageDataUrl?: string;
   imageProvider?: ImageGenerationProvider;
   lyrics?: string;
@@ -48,6 +49,14 @@ export async function createChatMedia(
   request: Request, signal: AbortSignal, sameProfile: boolean, localOnly: boolean,
 ): Promise<Pick<Message, 'content' | 'mediaType' | 'imageUrl' | 'audioUrl' | 'videoUrl'>> {
   if (!sameProfile) throw new Error('El perfil cambió. Vuelve a solicitar la creación.');
+  const local = request.localRender || (!request.imageProvider && !request.lyrics && (
+    request.mediaMode === 'audio' && /\b(?:lluvia|olas|viento|brisa|tormenta|mar)\b/i.test(request.prompt) && !/música|musica|canción|cancion|voz|melodía|melodia/i.test(request.prompt)
+    || request.mediaMode === 'video' && /\b(?:paisaje|mar|playa|lago|montañas|nieve|lluvia|atardecer)\b/i.test(request.prompt)
+  ));
+  if (local && request.mediaMode !== 'edit-image') {
+    const { renderLocalMedia } = await import('./local-media');
+    return renderLocalMedia(request.mediaMode, request.prompt, signal, request.imageDataUrl);
+  }
   if (localOnly || navigator.onLine === false) throw new Error('Esta función necesita conexión y el modo en línea. No envié la solicitud.');
   const { mediaMode, prompt, imageProvider, imageDataUrl, lyrics } = request;
   const routes = {

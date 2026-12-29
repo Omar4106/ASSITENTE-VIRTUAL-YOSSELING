@@ -24,7 +24,7 @@ export async function POST(request: NextRequest) {
       user_id: user.id,
       update_data: body.updateData,
     });
-    if (error) {
+    if (error && error.code !== '23505') {
       console.error('[Workspace collaboration] Could not persist update:', error);
       return NextResponse.json({ error: 'No se pudo guardar el cambio. Puede que el acceso haya sido revocado.' }, { status: 403 });
     }

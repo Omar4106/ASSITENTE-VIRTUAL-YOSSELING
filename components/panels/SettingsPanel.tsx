@@ -598,7 +598,7 @@ export function SettingsPanel() {
               <input type="checkbox" checked={settings.memoryEnabled} onChange={e => save({ memoryEnabled: e.target.checked })} className="accent-purple-500 w-4 h-4" />
             </label>
             <label className="flex items-center justify-between cursor-pointer py-1">
-              <span className="text-xs text-[#B3B3B3]">Detección automática</span>
+              <span className="text-xs text-[#B3B3B3]">Detectar preferencias en mensajes breves</span>
               <input type="checkbox" checked={settings.memoryAutoSave} onChange={e => save({ memoryAutoSave: e.target.checked })} className="accent-purple-500 w-4 h-4" />
             </label>
           </div>

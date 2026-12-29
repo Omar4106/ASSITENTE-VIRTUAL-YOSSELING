@@ -1,6 +1,9 @@
 'use client';
 
-import { useState, useCallback, useMemo } from 'react';
+import { transferMedia } from '@/lib/download-transfer';
+
+import { youtubeId } from '@/lib/social-links';
+import { useEffect, useState, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Download, Music, Video, Loader as Loader2, Brain, RefreshCw, AlertCircle } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -26,10 +29,9 @@ interface ExtractedMedia {
   note?: string;
 }
 
-const YOUTUBE_RE = /(?:youtube\.com\/(?:watch|shorts|embed)|youtu\.be\/)([\w-]{11})/i;
 
 function detectPlatform(url: string): string {
-  if (YOUTUBE_RE.test(url)) return 'YouTube';
+  if (youtubeId(url)) return 'YouTube';
   if (/instagram\.com|instagr\.am/i.test(url)) return 'Instagram';
   if (/facebook\.com|fb\.watch/i.test(url)) return 'Facebook';
   if (/twitter\.com|x\.com/i.test(url)) return 'Twitter / X';
@@ -48,16 +50,22 @@ function forceNativeDownload(href: string, filename: string) {
   document.body.removeChild(a);
 }
 
+
 export function MediaDownloader({ url }: MediaDownloaderProps) {
   const [state, setState] = useState<DownloadState>('idle');
   const [media, setMedia] = useState<ExtractedMedia | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const { sendMessage } = useAppStore();
 
+  const [lastAction, setLastAction] = useState<'mp4' | 'mp3' | 'analyze'>('mp4');
+  useEffect(() => () => {
+    if (media?.url.startsWith('blob:')) URL.revokeObjectURL(media.url);
+  }, [media]);
   const platform = useMemo(() => detectPlatform(url), [url]);
   const isLoading = state === 'loading-mp4' || state === 'loading-mp3' || state === 'loading-analysis';
 
   const handleAnalyze = useCallback(async () => {
+    setLastAction('analyze');
     setState('loading-analysis');
     setErrorMsg(null);
 
@@ -88,56 +96,19 @@ export function MediaDownloader({ url }: MediaDownloaderProps) {
 
   /** Resolve native MP4/MP3 via API/JSON and force a device download (no iframes). */
   const triggerNativeDownload = useCallback(async (format: 'mp4' | 'mp3') => {
+    setLastAction(format);
     setState(format === 'mp4' ? 'loading-mp4' : 'loading-mp3');
     setMedia(null);
     setErrorMsg(null);
 
     try {
-      const res = await fetch('/api/download', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url, format }),
-      });
-
-      const data = (await res.json()) as {
-        success?: boolean;
-        downloadUrl?: string;
-        url?: string;
-        filename?: string;
-        note?: string;
-        error?: string;
-      };
-
-      if (!data.success || !(data.downloadUrl || data.url)) {
-        setErrorMsg(data.error ?? 'No se encontró un enlace de descarga nativo.');
-        setState('error');
-        return;
-      }
-
-      const downloadUrl = data.downloadUrl ?? data.url!;
-      const filename = data.filename ?? `yosseling_${format}_${Date.now()}.${format}`;
-
-      // Prefer same-origin proxy blob (reliable Content-Disposition) then anchor fallback
-      try {
-        const blobRes = await fetch(downloadUrl);
-        if (blobRes.ok) {
-          const blob = await blobRes.blob();
-          const blobUrl = URL.createObjectURL(blob);
-          setMedia({ url: blobUrl, filename, format, ...(data.note ? { note: data.note } : {}) });
-          setState(format === 'mp4' ? 'ready-mp4' : 'ready-mp3');
-          forceNativeDownload(blobUrl, filename);
-          setTimeout(() => URL.revokeObjectURL(blobUrl), 120000);
-          return;
-        }
-      } catch {
-        // fall through to direct anchor
-      }
-
-      setMedia({ url: downloadUrl, filename, format, ...(data.note ? { note: data.note } : {}) });
-      setState(format === 'mp4' ? 'ready-mp4' : 'ready-mp3');
-      forceNativeDownload(downloadUrl, filename);
-    } catch {
-      setErrorMsg('Error de red al preparar la descarga.');
+      const { blob, filename, format: actualFormat, note } = await transferMedia(url, format, AbortSignal.timeout(180000));
+      const blobUrl = URL.createObjectURL(blob);
+      setMedia({ url: blobUrl, filename, format: actualFormat, note });
+      setState(actualFormat === 'mp4' ? 'ready-mp4' : 'ready-mp3');
+      forceNativeDownload(blobUrl, filename);
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : 'Error de red al preparar la descarga.');
       setState('error');
     }
   }, [url]);
@@ -148,7 +119,7 @@ export function MediaDownloader({ url }: MediaDownloaderProps) {
         <div className="flex items-center gap-1.5">
           <span className="h-2 w-2 rounded-full bg-green-400" />
           <span className="text-[11px] font-medium text-green-300">
-            {platform} detectado — descarga nativa
+            {platform} detectado
           </span>
         </div>
         <span className="ml-auto text-[10px] text-[#B3B3B3]/60 truncate max-w-[140px]">
@@ -235,11 +206,7 @@ export function MediaDownloader({ url }: MediaDownloaderProps) {
 
           {(state === 'ready-mp4' || state === 'ready-mp3' || state === 'error') && (
             <button
-              onClick={() =>
-                state === 'error'
-                  ? triggerNativeDownload('mp4')
-                  : triggerNativeDownload(state === 'ready-mp4' ? 'mp4' : 'mp3')
-              }
+              onClick={() => lastAction === 'analyze' ? handleAnalyze() : triggerNativeDownload(lastAction)}
               disabled={isLoading}
               className="flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium border border-white/10 text-[#B3B3B3] hover:text-white hover:bg-white/5 transition-colors"
             >
@@ -284,7 +251,9 @@ export function MediaDownloader({ url }: MediaDownloaderProps) {
         {state === 'error' && errorMsg && (
           <div className="flex items-start gap-1.5 text-[11px] text-red-300/90">
             <AlertCircle size={12} className="mt-0.5 shrink-0" />
-            <span>{errorMsg}</span>
+            <span>{errorMsg} {platform === 'YouTube' && (
+              <a href={url} target="_blank" rel="noopener noreferrer" className="underline">Abrir en YouTube</a>
+            )}</span>
           </div>
         )}
       </div>

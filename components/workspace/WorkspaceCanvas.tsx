@@ -1,8 +1,11 @@
 ﻿'use client';
 
+import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { escapeHtml, artifactBaseName, sanitizeArtifactText, markdownToHtml, createConsoleDebugScript, removeBrokenInlineScripts, injectIntoHead, inlineWorkspaceAssets } from '@/lib/workspace-preview';
 import JSZip from 'jszip';
 import * as pdfjsLib from 'pdfjs-dist';
+import { useCollaboration, encodeBase64Update, type CollaborationWorkspace } from './useCollaboration';
 import * as Y from 'yjs';
 import mammoth from 'mammoth';
 import html2canvas from 'html2canvas';
@@ -39,12 +42,16 @@ import { FileExplorer } from '@/components/workspace/FileExplorer';
 import { CodeEditor } from '@/components/workspace/CodeEditor';
 import { WebContainerRunner } from '@/components/workspace/WebContainerRunner';
 import { SlideDeckPreview, SpreadsheetPreview, parseSlideDeck, parseSpreadsheet } from '@/components/workspace/ArtifactPreview';
-import { extractReadableTitle, projectKeyFromPath, uniqueArtifactPath } from '@/lib/artifacts';
+import { RequestEdit } from './RequestEdit';
+import { editableKind, extractReadableTitle, projectKeyFromPath, uniqueArtifactPath } from '@/lib/artifacts';
 import { fillTemplate, OFFICE_STARTERS, templateFields } from '@/lib/artifact-templates';
-import { parseMarkdownBlocks } from '@/lib/artifact-markdown';
+import { designs, transitions, styleWeb, tableRow, editableTables, type Design, type Transition } from '@/lib/studio';
+import { animatePptx, styledWorkbook } from '@/lib/studio-export';
+import { SheetEditor, SourceEditor } from './LiveEditor';
+import { openStudio } from '@/lib/visual-project';
 import { makeDocx } from '@/lib/artifact-docx';
 import { buildPresentation } from '@/lib/artifact-presentation';
-import type { WorkspaceFile, WorkspaceLanguage } from '@/types';
+import type { WorkspaceFile } from '@/types';
 
 const TAB_ITEMS = [
   { key: 'preview', label: 'Vista previa' },
@@ -111,530 +118,19 @@ type WorkspaceArtifact = {
   name: string;
   type: 'document' | 'web';
   content: string;
-  language: WorkspaceLanguage;
+  language: 'markdown' | 'html' | 'json' | 'typescript' | 'javascript' | 'css' | 'python' | 'jsx' | 'tsx' | 'py';
   path: string;
   createdAt: number;
   updatedAt: number;
 };
 
-type CollaborationUpdate = { update_id: string; update_data: string };
-type CollaborationWorkspace = {
-  id: string;
-  initialState: string;
-  updates: CollaborationUpdate[];
-  user: { id: string; name: string };
-};
-
-function decodeBase64Update(encoded: string) {
-  const binary = atob(encoded);
-  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
-}
-
-function encodeBase64Update(update: Uint8Array) {
-  let binary = '';
-  for (let offset = 0; offset < update.length; offset += 0x8000) {
-    const end = Math.min(offset + 0x8000, update.length);
-    for (let index = offset; index < end; index++) binary += String.fromCharCode(update[index]);
-  }
-  return btoa(binary);
-}
-
-function applyTextDiff(text: Y.Text, nextValue: string, origin?: unknown) {
-  const previous = text.toString();
-  if (previous === nextValue) return;
-
-  let prefix = 0;
-  while (prefix < previous.length && prefix < nextValue.length && previous[prefix] === nextValue[prefix]) prefix++;
-  let suffix = 0;
-  while (
-    suffix < previous.length - prefix
-    && suffix < nextValue.length - prefix
-    && previous[previous.length - suffix - 1] === nextValue[nextValue.length - suffix - 1]
-  ) suffix++;
-
-  text.doc?.transact(() => {
-    const deleteCount = previous.length - prefix - suffix;
-    if (deleteCount) text.delete(prefix, deleteCount);
-    const insertion = nextValue.slice(prefix, nextValue.length - suffix);
-    if (insertion) text.insert(prefix, insertion);
-  }, origin);
-}
-
-function escapeHtml(value: string) {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#039;');
-}
-
-/** Devuelve el nombre base del artefacto (sin carpeta ni extensión) para las exportaciones. */
-function artifactBaseName(path: string, fallback = 'yosseling-artifact') {
-  const fileName = path.replace(/\\/g, '/').split('/').pop() ?? '';
-  const base = fileName.replace(/\.[^/.]+$/, '').trim();
-  return base || fallback;
-}
-
-function sanitizeArtifactText(raw: string) {
-  let cleaned = raw ?? '';
-
-  cleaned = cleaned.replace(/<\/?tool_call\b[^>]*>/gi, '');
-  cleaned = cleaned.replace(/<\s*function\s*=\s*['"][^'"]+['"][^>]*>/gi, '');
-  cleaned = cleaned.replace(/<\/?function\b[^>]*>/gi, '');
-  cleaned = cleaned.replace(/<\s*\/?\s*(tool_call|function)\s*>/gi, '');
-  cleaned = cleaned.replace(/<\s*(tool_call|function)\s*[^>]*>/gi, '');
-  cleaned = cleaned.replace(/\[\s*tool_call[\s\S]*?\]/gi, '');
-  cleaned = cleaned.replace(/\{\s*"tool"\s*:[\s\S]*?\}/gi, '');
-  cleaned = cleaned.replace(/\{\s*\w+\s*:\s*\{[\s\S]*?\}\s*\}/gi, '');
-  cleaned = cleaned.replace(/(?:^|\s)(?:\/|\\)(?:Users|home|workspace|testbed|tmp|var|opt|root|private|mnt|Applications|Program Files)[^\s\n\r)\]]+/gi, ' ');
-  cleaned = cleaned.replace(/```[\s\S]*?```/g, (match) => match.replace(/<[^>]+>/g, ''));
-  cleaned = cleaned.replace(/\n{3,}/g, '\n\n');
-  cleaned = cleaned.replace(/^\s+|\s+$/g, '');
-
-  return cleaned;
-}
-
-function renderInlineMarkdown(text: string) {
-  let next = escapeHtml(text);
-  next = next.replace(/!\[([^\]]*)\]\((https?:\/\/[^\s)]+|data:image\/[a-zA-Z0-9.+-]+;base64,[^\s)]+|\/[^\s)]+)\)/g, (_match, label, url) => {
-    const safeUrl = String(url ?? '');
-    const altText = label || 'Ilustración';
-    const fallback = `
-      <svg viewBox="0 0 320 180" width="100%" height="180" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${altText}">
-        <defs>
-          <linearGradient id="imgFill" x1="0" x2="1">
-            <stop offset="0%" stop-color="#4c1d95" />
-            <stop offset="100%" stop-color="#a78bfa" />
-          </linearGradient>
-        </defs>
-        <rect width="320" height="180" rx="18" fill="#0f172a" stroke="rgba(168,85,247,0.45)"/>
-        <rect x="28" y="22" width="264" height="136" rx="14" fill="rgba(124,58,237,0.08)" stroke="rgba(196,181,253,0.5)"/>
-        <path d="M72 118 L124 84 L167 98 L208 62 L246 78 L252 118 Z" fill="url(#imgFill)" opacity="0.8"/>
-        <circle cx="120" cy="78" r="12" fill="#e9d5ff" opacity="0.9"/>
-        <circle cx="200" cy="64" r="10" fill="#ddd6fe" opacity="0.9"/>
-        <path d="M52 126 H268" stroke="rgba(255,255,255,0.15)" stroke-width="2"/>
-        <path d="M62 54 H112" stroke="rgba(255,255,255,0.15)" stroke-width="2"/>
-      </svg>
-      <span style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2;color:#f5f3ff;font-size:12px;letter-spacing:0.18em;text-transform:uppercase;white-space:nowrap;">Ilustración</span>
-    `;
-
-    return `<figure class="embedded-figure"><div class="image-card"><img src="${safeUrl}" alt="${altText}" onerror="this.style.display='none'; this.parentNode.querySelector('.image-fallback').style.display='flex';" /><div class="image-fallback" style="display:none;position:absolute;inset:0;align-items:center;justify-content:center;">${fallback}</div></div><figcaption>${altText}</figcaption></figure>`;
-  });
-  next = next.replace(/\[(.*?)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2" target="_blank" rel="noreferrer">$1</a>');
-  next = next.replace(/`([^`]+)`/g, '<code>$1</code>');
-  next = next.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  next = next.replace(/\*([^*]+)\*/g, '<em>$1</em>');
-  next = next.replace(/__(.+?)__/g, '<strong>$1</strong>');
-  next = next.replace(/_([^_]+)_/g, '<em>$1</em>');
-  next = next.replace(/^>\s*(.+)$/gm, '<blockquote>$1</blockquote>');
-  next = next.replace(/\s*#\s+(.+)$/gm, '<h2>$1</h2>');
-  next = next.replace(/\s*\*\s+(.+)$/gm, '<li>$1</li>');
-  next = next.replace(/\s*[-]\s+(.+)$/gm, '<li>$1</li>');
-  next = next.replace(/<li>(.*)<\/li>\s*<li>(.*)<\/li>/g, '<ul><li>$1</li><li>$2</li></ul>');
-  next = next.replace(/<li>(.*)<\/li>/g, '<ul><li>$1</li></ul>');
-  next = next.replace(/<h2>(.*)<\/h2>/g, '<h2>$1</h2>');
-  return next;
-}
-
-function parseArrayLiteral(raw: string) {
-  const normalized = raw.replace(/'/g, '"').replace(/\bTrue\b/gi, 'true').replace(/\bFalse\b/gi, 'false').replace(/\bNone\b/gi, 'null');
-  try {
-    const parsed = JSON.parse(normalized);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function buildChartSvg(type: 'bar' | 'line' | 'donut', labels: string[], values: number[]) {
-  const safeLabels = labels.length ? labels : ['A', 'B', 'C'];
-  const safeValues = values.length ? values : [10, 20, 15];
-  const maxValue = Math.max(...safeValues, 1);
-
-  if (type === 'donut') {
-    const total = safeValues.reduce((sum, value) => sum + (Number.isFinite(value) ? value : 0), 0) || 1;
-    const segments = safeValues.map((value, index) => {
-      const startAngle = (safeValues.slice(0, index).reduce((sum, current) => sum + ((Number.isFinite(current) ? current : 0) / total) * 360, 0));
-      const endAngle = startAngle + ((Number.isFinite(value) ? value : 0) / total) * 360;
-      const x1 = 70 + 50 * Math.cos((startAngle - 90) * (Math.PI / 180));
-      const y1 = 70 + 50 * Math.sin((startAngle - 90) * (Math.PI / 180));
-      const x2 = 70 + 50 * Math.cos((endAngle - 90) * (Math.PI / 180));
-      const y2 = 70 + 50 * Math.sin((endAngle - 90) * (Math.PI / 180));
-      const largeArc = ((Number.isFinite(value) ? value : 0) / total) * 360 > 180 ? 1 : 0;
-      const color = ['#8b5cf6', '#c084fc', '#a78bfa', '#7c3aed', '#d8b4fe'][index % 5];
-      return `<path d="M 70 70 L ${x1} ${y1} A 50 50 0 ${largeArc} 1 ${x2} ${y2} Z" fill="${color}" opacity="0.9" />`;
-    }).join('');
-
-    return `
-      <div style="display:flex;flex-direction:column;gap:12px;align-items:center;">
-        <svg viewBox="0 0 180 140" width="100%" height="140" xmlns="http://www.w3.org/2000/svg" style="max-width:240px;">
-          ${segments}
-          <circle cx="70" cy="70" r="20" fill="#f4f1ea" />
-          <text x="70" y="76" text-anchor="middle" font-size="12" fill="#1d2433" font-weight="700">${safeValues.reduce((sum, v) => sum + (Number.isFinite(v) ? v : 0), 0)}</text>
-        </svg>
-        <div style="display:flex;flex-wrap:wrap;gap:6px 10px;justify-content:center;font-size:11px;">
-          ${safeLabels.map((label, index) => `<span style="display:inline-flex;align-items:center;gap:6px;"><span style="width:8px;height:8px;border-radius:999px;background:${['#8b5cf6', '#c084fc', '#a78bfa', '#7c3aed', '#d8b4fe'][index % 5]};display:inline-block;"></span>${label}</span>`).join('')}
-        </div>
-      </div>
-    `;
-  }
-
-  const chartHeight = 180;
-  const chartWidth = 420;
-  const padding = 28;
-  const innerWidth = chartWidth - padding * 2;
-  const innerHeight = chartHeight - padding * 2;
-  const barWidth = innerWidth / Math.max(safeValues.length, 1);
-
-  const bars = safeValues.map((value, index) => {
-    const normalized = (Number(value) / maxValue) * innerHeight;
-    const x = padding + index * barWidth + 10;
-    const y = chartHeight - padding - normalized;
-    const color = ['#8b5cf6', '#c084fc', '#a78bfa', '#7c3aed', '#d8b4fe'][index % 5];
-    return `
-      <g>
-        <rect x="${x}" y="${y}" width="${Math.max(barWidth - 18, 12)}" height="${normalized}" rx="8" fill="${color}" opacity="0.88" />
-        <text x="${x + (Math.max(barWidth - 18, 12) / 2)}" y="${chartHeight - padding + 16}" text-anchor="middle" font-size="10" fill="#cbd5e1">${escapeHtml(safeLabels[index] ?? `S${index + 1}`)}</text>
-      </g>
-    `;
-  }).join('');
-
-  const points = safeValues.map((value, index) => {
-    const x = padding + index * (innerWidth / Math.max(safeValues.length - 1, 1));
-    const y = chartHeight - padding - ((Number(value) / maxValue) * innerHeight);
-    return `${x},${y}`;
-  }).join(' ');
-
-  const lineChart = type === 'line' ? `
-    <polyline points="${points}" fill="none" stroke="#8b5cf6" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" />
-    ${safeValues.map((value, index) => {
-      const x = padding + index * (innerWidth / Math.max(safeValues.length - 1, 1));
-      const y = chartHeight - padding - ((Number(value) / maxValue) * innerHeight);
-      return `<circle cx="${x}" cy="${y}" r="4" fill="#fdf4ff" stroke="#8b5cf6" stroke-width="2" />`;
-    }).join('')}
-  ` : '';
-
-  return `
-    <div style="margin:16px 0;border:1px solid rgba(168,85,247,0.2);background:rgba(15,23,42,0.45);border-radius:18px;padding:14px;">
-      <svg viewBox="0 0 ${chartWidth} ${chartHeight}" width="100%" height="200" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet">
-        <g>
-          ${type === 'line' ? lineChart : bars}
-        </g>
-      </svg>
-    </div>
-  `;
-}
-
-function parseChartBlock(block: string) {
-  const cleaned = block.trim();
-  if (!cleaned) return null;
-
-  const pythonMatch = cleaned.match(/(?:labels|x|categories)\s*=\s*(\[[\s\S]*?\])[\s\S]*?(?:values|y|series)\s*=\s*(\[[\s\S]*?\])/i);
-  if (pythonMatch) {
-    const labels = parseArrayLiteral(pythonMatch[1]).map((item) => String(item ?? 'Item'));
-    const values = parseArrayLiteral(pythonMatch[2]).map((item) => Number(item ?? 0));
-    if (labels.length && values.length) {
-      return buildChartSvg(values.length > 5 ? 'line' : 'bar', labels, values);
-    }
-  }
-
-  const inlineMatch = cleaned.match(/(?:^|\n)(?:chart|grafica|gráfico)\s*[:=]\s*(\{[\s\S]*\}|\[[\s\S]*\])$/i);
-  if (inlineMatch) {
-    try {
-      const parsed = JSON.parse(inlineMatch[1]);
-      if (Array.isArray(parsed)) {
-        const labels = parsed.map((item) => String(item.label ?? item.name ?? item.x ?? 'Item'));
-        const values = parsed.map((item) => Number(item.value ?? item.y ?? 0));
-        return buildChartSvg('bar', labels, values);
-      }
-      if (parsed && typeof parsed === 'object' && Array.isArray(parsed.data)) {
-        const labels = parsed.data.map((item: any) => String(item.label ?? item.name ?? item.x ?? 'Item'));
-        const values = parsed.data.map((item: any) => Number(item.value ?? item.y ?? 0));
-        const type = parsed.type === 'line' ? 'line' : parsed.type === 'donut' ? 'donut' : 'bar';
-        return buildChartSvg(type, labels, values);
-      }
-    } catch {
-      // no-op
-    }
-  }
-
-  const dataMapMatch = cleaned.match(/(?:labels|categories|x)\s*[:=]\s*(\[[\s\S]*?\])\s*,\s*(?:values|series|y)\s*[:=]\s*(\[[\s\S]*?\])/i);
-  if (dataMapMatch) {
-    const labels = parseArrayLiteral(dataMapMatch[1]).map((item) => String(item ?? 'Item'));
-    const values = parseArrayLiteral(dataMapMatch[2]).map((item) => Number(item ?? 0));
-    if (labels.length && values.length) {
-      return buildChartSvg(values.length > 5 ? 'line' : 'bar', labels, values);
-    }
-  }
-
-  const tableRows = cleaned.split('\n').map((row) => row.trim()).filter(Boolean).filter((row) => row.includes('|'));
-  if (tableRows.length >= 2) {
-    const rows = tableRows.map((row) => row.split('|').map((cell) => cell.trim()).filter(Boolean).slice(1, -1));
-    const labels = rows.slice(1).map((cells) => cells[0] ?? 'Item');
-    const values = rows.slice(1).map((cells) => Number(cells[cells.length - 1] ?? 0));
-    if (labels.length && values.length) {
-      return buildChartSvg('bar', labels, values);
-    }
-  }
-
-  return null;
-}
-
-function markdownToHtml(md: string, mode: string) {
-  const sanitized = sanitizeArtifactText(md).replace(/\r\n/g, '\n');
-  const blocks = sanitized.split(/\n{2,}/).map((block) => block.trim()).filter(Boolean);
-  const palette = {
-    academic: { background: '#f4f1ea', text: '#1d2433', accent: '#7c3aed', font: 'Georgia, serif' },
-    serif: { background: '#f8f6f2', text: '#1f2937', accent: '#7c3aed', font: 'Times New Roman, serif' },
-    neon: { background: '#090b12', text: '#f4f4f5', accent: '#8b5cf6', font: 'Inter, sans-serif' },
-    executive: { background: '#111827', text: '#e5e7eb', accent: '#a78bfa', font: 'Segoe UI, sans-serif' },
-  }[mode] ?? {
-    background: '#f4f1ea', text: '#1d2433', accent: '#7c3aed', font: 'Georgia, serif',
-  };
-
-  const body = blocks.map((block) => {
-    const chartBlock = parseChartBlock(block);
-    if (chartBlock) return chartBlock;
-
-    const cardMatch = block.match(/^:::card(?:\s+title\s*[:=]\s*([\w\s-]+))?\n([\s\S]+?)\n:::/i);
-    if (cardMatch) {
-      const title = (cardMatch[1] ?? 'Nota').trim();
-      const content = cardMatch[2].trim();
-      return `<div class="content-card"><div class="card-title">${escapeHtml(title)}</div><div class="card-body">${renderInlineMarkdown(content)}</div></div>`;
-    }
-
-    const lines = block.split('\n');
-    if (lines.length > 1 && lines[0].includes('|')) {
-      const parsed = parseMarkdownBlocks(block);
-      const table = parsed[0];
-      if (parsed.length === 1 && table?.type === 'table') {
-        const rows = table.rows.map((cells, index) => {
-          const cell = index === 0 ? 'th' : 'td';
-          return '<tr>' + cells.map((value) => '<' + cell + '>' + renderInlineMarkdown(value) + '</' + cell + '>').join('') + '</tr>';
-        });
-        return '<div class="table-scroll"><table>' + rows.join('') + '</table></div>';
-      }
-    }
-
-    if (lines.every((line) => /^#{1,6}\s+/.test(line))) {
-      return lines.map((line) => `<h2>${renderInlineMarkdown(line.replace(/^#{1,6}\s+/, ''))}</h2>`).join('');
-    }
-
-    if (lines.some((line) => /^[-*]\s+/.test(line) || /^\d+\.\s+/.test(line))) {
-      const items = lines.map((line) => line.replace(/^[-*]\s+/, '').replace(/^\d+\.\s+/, '')).filter(Boolean);
-      return `<ul>${items.map((item) => `<li>${renderInlineMarkdown(item)}</li>`).join('')}</ul>`;
-    }
-
-    return `<p>${renderInlineMarkdown(block)}</p>`;
-  }).join('');
-
-  return `
-    <html>
-      <head>
-        <style>
-          * { box-sizing: border-box; }
-          .table-scroll { max-width: 100%; overflow-x: auto; margin: 1em 0; }
-          table { width: 100%; border-collapse: collapse; text-align: left; font: inherit; }
-          th, td { min-width: 8ch; padding: 8px; border: 1px solid #8886; }
-          th { background: #8b5cf61c; }
-          body { margin: 0; padding: clamp(12px, 4vw, 32px); overflow-wrap: anywhere; background: ${palette.background}; color: ${palette.text}; font-family: ${palette.font}; line-height: 1.7; }
-          div.preview-shell { max-width: 980px; margin: 0 auto; border-left: 4px solid ${palette.accent}; padding-left: 24px; }
-          h1, h2, h3 { color: ${palette.accent}; margin: 0.6em 0 0.35em; line-height: 1.2; }
-          p { margin: 0 0 1em; }
-          ul, ol { margin: 0 0 1em 1.25em; padding-left: 1rem; }
-          li { margin-bottom: 0.35em; }
-          blockquote { border-left: 3px solid ${palette.accent}; margin: 1em 0; padding-left: 1em; color: ${palette.text}; opacity: 0.9; }
-          .content-card { background: rgba(255,255,255,0.05); border: 1px solid rgba(168,85,247,0.25); border-radius: 16px; padding: 14px 16px; margin: 1rem 0; box-shadow: 0 12px 28px rgba(15, 23, 42, 0.12); }
-          .card-title { font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase; color: ${palette.accent}; margin-bottom: 0.5rem; font-weight: 700; }
-          .card-body { color: ${palette.text}; }
-          .embedded-figure { margin: 1rem 0; display: block; }
-          .image-card { position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; min-height: 180px; border-radius: 16px; border: 1px solid rgba(168,85,247,0.25); background: rgba(15,23,42,0.6); }
-          .image-card img { display: block; width: 100%; max-height: 260px; object-fit: cover; border-radius: 16px; }
-          .image-fallback { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
-          .embedded-figure figcaption { font-size: 12px; color: ${palette.text}; opacity: 0.75; margin-top: 0.4rem; }
-          strong { color: ${palette.accent}; }
-          code { background: rgba(124, 58, 237, 0.08); padding: 0.1em 0.35em; border-radius: 0.35em; }
-        </style>
-      </head>
-      <body>
-        <div class="preview-shell">${body || '<p>Sin contenido.</p>'}</div>
-      </body>
-    </html>
-  `;
-}
-
-function createConsoleDebugScript() {
-  return `
-    <script>
-      (() => {
-        const send = (level, args) => {
-          const safeArgs = args.map((arg) => {
-            if (typeof arg === 'string') return arg;
-            try { return JSON.stringify(arg, null, 2); } catch { return String(arg); }
-          });
-          window.parent.postMessage({ source: 'yosseling-canvas-console', level, args: safeArgs, at: Date.now() }, '*');
-        };
-
-        const originalError = console.error.bind(console);
-        const originalLog = console.log.bind(console);
-
-        console.error = (...args) => {
-          send('error', args);
-          originalError(...args);
-        };
-
-        console.log = (...args) => {
-          send('log', args);
-          originalLog(...args);
-        };
-
-        window.addEventListener('error', (event) => {
-          send('error', [event.message || 'Runtime error']);
-        });
-      })();
-    </script>
-  `;
-}
-
-/** Omite en la vista previa los scripts inline con errores de sintaxis para no romper la consola. */
-function removeBrokenInlineScripts(html: string): string {
-  if (typeof DOMParser === 'undefined' || !/<script\b/i.test(html)) return html;
-  try {
-    const doc = new DOMParser().parseFromString(html, 'text/html');
-    const scripts = Array.from(doc.querySelectorAll('script'));
-    let removed = 0;
-    for (const script of scripts) {
-      if (script.getAttribute('src')) continue;
-      const type = (script.getAttribute('type') ?? '').toLowerCase();
-      if (type && type !== 'text/javascript' && type !== 'application/javascript') continue;
-      const code = script.textContent ?? '';
-      if (!code.trim()) continue;
-      try {
-        // Solo compila; no ejecuta nada.
-        new Function(code);
-      } catch (error) {
-        if (error instanceof SyntaxError) {
-          script.remove();
-          removed += 1;
-        }
-      }
-    }
-    if (!removed) return html;
-    return `<!DOCTYPE html>\n${doc.documentElement.outerHTML}`;
-  } catch {
-    return html;
-  }
-}
-
-function findWorkspaceAsset(reference: string, entryPath: string, files: WorkspaceFile[]) {
-  if (/^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(reference)) return null;
-
-  let pathname = reference.split(/[?#]/, 1)[0].replace(/\\/g, '/');
-  try {
-    pathname = decodeURIComponent(pathname);
-  } catch {
-    return null;
-  }
-
-  const segments = pathname.startsWith('/')
-    ? []
-    : entryPath.replace(/\\/g, '/').split('/').slice(0, -1);
-  for (const segment of pathname.split('/')) {
-    if (!segment || segment === '.') continue;
-    if (segment === '..') segments.pop();
-    else segments.push(segment);
-  }
-
-  const normalizedPath = segments.join('/');
-  const normalizedFiles = files.map((file) => ({
-    file,
-    path: file.path.replace(/\\/g, '/').replace(/^\/+/, ''),
-  }));
-  const exactMatch = normalizedFiles.find((entry) => entry.path === normalizedPath);
-  if (exactMatch) return exactMatch.file;
-
-  const basename = normalizedPath.split('/').pop();
-  const basenameMatches = normalizedFiles.filter((entry) => entry.path.split('/').pop() === basename);
-  return basenameMatches.length === 1 ? basenameMatches[0].file : null;
-}
-
-function injectIntoHead(html: string, markup: string) {
-  if (/<\/head\s*>/i.test(html)) return html.replace(/<\/head\s*>/i, `${markup}</head>`);
-  if (/<head\b[^>]*>/i.test(html)) return html.replace(/<head\b[^>]*>/i, (head) => `${head}${markup}`);
-  if (/<html\b[^>]*>/i.test(html)) return html.replace(/<html\b[^>]*>/i, (tag) => `${tag}<head>${markup}</head>`);
-  return `<head>${markup}</head>${html}`;
-}
-
-function injectBeforeBodyEnd(html: string, markup: string) {
-  if (/<\/body\s*>/i.test(html)) return html.replace(/<\/body\s*>/i, `${markup}</body>`);
-  if (/<\/html\s*>/i.test(html)) return html.replace(/<\/html\s*>/i, `${markup}</html>`);
-  return `${html}${markup}`;
-}
-
-function inlineWorkspaceAssets(html: string, entryPath: string, files: WorkspaceFile[]) {
-  const usedStyles = new Set<string>();
-  const usedScripts = new Set<string>();
-  const hasScriptElement = /<script\b/i.test(html);
-  let preview = html.replace(/<link\b[^>]*>/gi, (tag) => {
-    if (!/\brel\s*=\s*(["'])?stylesheet\1?(?:\s|\/?>)/i.test(tag)) return tag;
-    const href = tag.match(/\bhref\s*=\s*(["'])(.*?)\1/i)?.[2];
-    if (!href) return tag;
-    const stylesheet = findWorkspaceAsset(href, entryPath, files);
-    if (!stylesheet || !/\.css$/i.test(stylesheet.path)) return tag;
-
-    usedStyles.add(stylesheet.path);
-    const media = tag.match(/\bmedia\s*=\s*(["'])(.*?)\1/i)?.[2];
-    return `<style${media ? ` media="${escapeHtml(media)}"` : ''}>${stylesheet.content.replace(/<\/style/gi, '<\\/style')}</style>`;
-  });
-
-  preview = preview.replace(/<script\b([^>]*?)\bsrc\s*=\s*(["'])(.*?)\2([^>]*)>\s*<\/script\s*>/gi, (tag, before, _quote, src, after) => {
-    const script = findWorkspaceAsset(src, entryPath, files);
-    if (!script || !/\.(?:m?js|cjs)$/i.test(script.path)) return tag;
-    if (/\btype\s*=\s*(["'])module\1/i.test(`${before} ${after}`) && /\b(?:import|export)\b/.test(script.content)) return tag;
-
-    usedScripts.add(script.path);
-    const attributes = `${before} ${after}`.replace(/\s(?:src|integrity|crossorigin|async|defer)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?/gi, '');
-    return `<script${attributes}>${script.content.replace(/<\/script/gi, '<\\/script')}</script>`;
-  });
-
-  const additionalStyles = files
-    .filter((file) => /\.css$/i.test(file.path) && !usedStyles.has(file.path))
-    .map((file) => `<style>${file.content.replace(/<\/style/gi, '<\\/style')}</style>`)
-    .join('\n');
-  if (additionalStyles) preview = injectIntoHead(preview, additionalStyles);
-
-  if (!usedScripts.size && !hasScriptElement) {
-    const fallbackScript = ['script', 'main', 'app']
-      .map((name) => files.find((file) => new RegExp(`(?:^|/)${name}\\.m?js$`, 'i').test(file.path.replace(/\\/g, '/'))))
-      .find(Boolean);
-    if (fallbackScript) {
-      const script = `<script>${fallbackScript.content.replace(/<\/script/gi, '<\\/script')}</script>`;
-      preview = injectBeforeBodyEnd(preview, script);
-    }
-  }
-
-  return preview;
-}
 
 function toMarkdownTable(rows: unknown[][]) {
-  if (!rows.length) return '## Datos importados\n\nSin contenido.';
-  const normalized = rows
-    .map((row) => row.map((cell) => (cell == null ? '' : String(cell))))
-    .filter((row) => row.some((cell) => cell.trim().length > 0));
-
-  if (!normalized.length) return '## Datos importados\n\nSin contenido.';
-
-  const [header, ...body] = normalized;
-  const safeHeader = header.length ? header : ['Dato'];
-  const top = `| ${safeHeader.join(' | ')} |`;
-  const separator = `| ${safeHeader.map(() => '---').join(' | ')} |`;
-  const items = body.slice(0, 20).map((row) => {
-    const values = Array.from({ length: safeHeader.length }, (_, index) => row[index] ?? '');
-    return `| ${values.join(' | ')} |`;
-  });
-
-  return [top, separator, ...items].join('\n');
+  if (!rows.length) return '';
+  const width = rows.reduce((n,row) => Math.max(n,row.length),1);
+  const lines = rows.map(row => tableRow(Array.from({length: width}, (_,i) => String(row[i] ?? ''))));
+  lines.splice(1,0,tableRow(Array(width).fill('---')));
+  return lines.join('\n');
 }
 
 async function parseImportedFile(file: File): Promise<WorkspaceArtifact> {
@@ -731,10 +227,22 @@ async function parseImportedFile(file: File): Promise<WorkspaceArtifact> {
   if (lowerName.endsWith('.xlsx') || lowerName.endsWith('.csv')) {
     const arrayBuffer = await file.arrayBuffer();
     const workbook = XLSX.read(arrayBuffer, { type: 'array' });
-    const firstSheetName = workbook.SheetNames[0];
-    const firstSheet = workbook.Sheets[firstSheetName];
-    const rows = XLSX.utils.sheet_to_json(firstSheet, { header: 1, raw: false }) as unknown[][];
-    const tableContent = toMarkdownTable(rows);
+    let total = 0;
+    const tableContent = workbook.SheetNames.map(name => {
+      const sheet = workbook.Sheets[name];
+      if (!sheet['!ref']) return '';
+      const range = XLSX.utils.decode_range(sheet['!ref']);
+      total += (range.e.r+1)*(range.e.c+1);
+      if (total > 150000 || range.e.c >= 256) throw new Error('El libro supera el límite de 150 000 celdas o 256 columnas.');
+      const rows = XLSX.utils.sheet_to_json(sheet, { header:1, range:0, raw:false, defval:'' }) as string[][];
+      for (const [address, cell] of Object.entries(sheet)) {
+        if (address.startsWith('!') || !cell?.f || !/^(SUM|AVERAGE|MIN|MAX)\([A-Z]\d+:[A-Z]\d+\)$/i.test(cell.f)) continue;
+        const {r,c} = XLSX.utils.decode_cell(address);
+        if (rows[r]) rows[r][c] = '=' + cell.f;
+      }
+      return '## Hoja: ' + name + '\n\n' + toMarkdownTable(rows);
+    }).filter(Boolean).join('\n\n');
+    if (!tableContent) throw new Error('No hay tablas en este libro.');
 
     return {
       id: `import-sheet-${now}`,
@@ -805,14 +313,24 @@ export function WorkspaceCanvas({
     setWorkspaceFiles,
     setActiveWorkspaceFile,
     setIsWorkspaceOpen,
-  } = useAppStore();
+  } = useAppStore(useShallow(state => ({
+    workspaceFiles: state.workspaceFiles,
+    activeWorkspaceFile: state.activeWorkspaceFile,
+    workspacePanelTab: state.workspacePanelTab,
+    setWorkspacePanelTab: state.setWorkspacePanelTab,
+    setWorkspaceFiles: state.setWorkspaceFiles,
+    setActiveWorkspaceFile: state.setActiveWorkspaceFile,
+    setIsWorkspaceOpen: state.setIsWorkspaceOpen,
+  })));
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const previewFrame = useRef<HTMLIFrameElement | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
-  const collaborationDocRef = useRef<Y.Doc | null>(null);
   const selectedWorkspaceFile = workspaceFiles.find((file) => file.id === activeWorkspaceFile) ?? workspaceFiles[0];
-  const defaultArtifact = useMemo<WorkspaceArtifact | null>(() => currentArtifact ?? (selectedWorkspaceFile ? {
+  const defaultArtifact = useMemo<WorkspaceArtifact | null>(() =>
+    currentArtifact && currentArtifact.id === selectedWorkspaceFile?.id
+      ? {...currentArtifact, content:selectedWorkspaceFile.content, updatedAt:selectedWorkspaceFile.updatedAt}
+      : currentArtifact ?? (selectedWorkspaceFile ? {
     id: selectedWorkspaceFile.id,
     name: selectedWorkspaceFile.path.split('/').pop() ?? 'artifact',
     type: selectedWorkspaceFile.path.endsWith('.html') || selectedWorkspaceFile.content.includes('<html') ? 'web' : 'document',
@@ -822,11 +340,6 @@ export function WorkspaceCanvas({
     createdAt: selectedWorkspaceFile.createdAt,
     updatedAt: selectedWorkspaceFile.updatedAt,
   } : null), [currentArtifact, selectedWorkspaceFile]);
-  const collaborationId = collaboration?.id;
-  const collaborationInitialState = collaboration?.initialState;
-  const collaborationUpdates = collaboration?.updates;
-  const collaborationUserId = collaboration?.user.id;
-  const collaborationUserName = collaboration?.user.name;
 
   // Solo se conserva el historial de la pestaña activa. Nunca se arrastran versiones entre proyectos.
   const [history, setHistory] = useState<{ versions: WorkspaceArtifact[]; index: number }>({ versions: [], index: 0 });
@@ -895,154 +408,28 @@ export function WorkspaceCanvas({
     return () => window.removeEventListener('message', handleMessage);
   }, []);
 
-  useEffect(() => {
-    if (!collaborationId || !collaborationInitialState || !collaborationUpdates || !collaborationUserId || !collaborationUserName || !defaultArtifact) return;
-
-    let active = true;
-    let channel: ReturnType<ReturnType<typeof createSupabaseClient>['channel']> | null = null;
-    let persistTimer: ReturnType<typeof setTimeout> | null = null;
-    let pendingUpdates: Uint8Array[] = [];
-    const doc = new Y.Doc();
-    const text = doc.getText('content');
-    collaborationDocRef.current = doc;
-
-    try {
-      Y.applyUpdate(doc, decodeBase64Update(collaborationInitialState), 'initial');
-      collaborationUpdates.forEach((entry) => {
-        Y.applyUpdate(doc, decodeBase64Update(entry.update_data), 'initial');
-      });
-    } catch (error) {
-      console.error('[Workspace collaboration] Failed to load the Yjs state:', error);
-      queueMicrotask(() => { if (active) setCollaborationStatus('No se pudo leer el estado compartido del documento.'); });
-      return () => {
-        active = false;
-        doc.destroy();
-        collaborationDocRef.current = null;
-      };
-    }
-
-    if (text.length === 0 && defaultArtifact.content) {
-      text.insert(0, defaultArtifact.content, 'initial');
-    }
-
-    const persistPendingUpdates = async () => {
-      if (!pendingUpdates.length) return;
-      const mergedUpdate = Y.mergeUpdates(pendingUpdates);
-      pendingUpdates = [];
-      try {
-        const response = await fetch('/api/workspace/collaborate/update', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            collaborationId,
-            updateId: crypto.randomUUID(),
-            updateData: encodeBase64Update(mergedUpdate),
-          }),
-          keepalive: true,
-        });
-        if (!response.ok) {
-          const result = await response.json() as { error?: string };
-          throw new Error(result.error ?? 'No se pudo guardar el cambio remoto.');
-        }
-        if (active) setCollaborationStatus('Sincronizado');
-      } catch (error) {
-        console.error('[Workspace collaboration] Failed to persist a CRDT update:', error);
-        if (active) setCollaborationStatus(error instanceof Error ? error.message : 'Error al guardar el cambio colaborativo.');
-      }
-    };
-
-    const handleDocUpdate = (update: Uint8Array, origin: unknown) => {
-      if (origin === 'remote' || origin === 'initial') return;
-      const encodedUpdate = encodeBase64Update(update);
-      if (channel) {
-        void channel.send({
-          type: 'broadcast',
-          event: 'yjs-update',
-          payload: { update: encodedUpdate },
-        }).then((status: string) => {
-          if (status !== 'ok' && active) setCollaborationStatus(`Realtime: ${status}`);
-        }).catch((error: unknown) => {
-          console.error('[Workspace collaboration] Broadcast failed:', error);
-          if (active) setCollaborationStatus('No se pudo transmitir el cambio en tiempo real.');
-        });
-      }
-      pendingUpdates.push(update);
-      if (persistTimer) clearTimeout(persistTimer);
-      persistTimer = setTimeout(() => void persistPendingUpdates(), 500);
-    };
-
-    const handleTextChange = (_event: Y.YTextEvent, transaction: Y.Transaction) => {
-      if (transaction.origin !== 'remote') return;
-      const content = text.toString();
-      const updatedArtifact = editedArtifact(defaultArtifact, content);
-      onArtifactChange?.(updatedArtifact);
-      setWorkspaceFiles(useAppStore.getState().workspaceFiles.map((file) => file.path === defaultArtifact.path
-        ? { ...file, content, isModified: true, updatedAt: updatedArtifact.updatedAt }
-        : file));
-    };
-
-    doc.on('update', handleDocUpdate);
-    text.observe(handleTextChange);
-
-    const connect = async () => {
-      const supabase = createSupabaseClient();
-      const { data: { user }, error } = await supabase.auth.getUser();
-      if (error || !user) throw new Error('No se pudo verificar tu acceso al proyecto. Vuelve a abrir la invitación.');
-
-      channel = supabase.channel(`workspace:${collaborationId}`, {
-        config: { private: true, presence: { key: user.id } },
-      });
-      channel
-        .on('broadcast', { event: 'yjs-update' }, ({ payload }: { payload: { update?: unknown } }) => {
-          if (typeof payload?.update !== 'string') return;
-          try {
-            Y.applyUpdate(doc, decodeBase64Update(payload.update), 'remote');
-          } catch (error) {
-            console.error('[Workspace collaboration] Ignored invalid realtime update:', error);
-            if (active) setCollaborationStatus('Se recibió una actualización colaborativa inválida.');
-          }
-        })
-        .on('presence', { event: 'sync' }, () => {
-          const participants = Object.values(channel?.presenceState() ?? {}).flat();
-          if (active) setCollaboratorCount(Math.max(1, participants.length));
-        })
-        .subscribe(async (status: string) => {
-          if (!active) return;
-          setCollaborationStatus(status === 'SUBSCRIBED' ? 'Sincronizado' : `Realtime: ${status}`);
-          if (status === 'SUBSCRIBED') {
-            const presence = await channel?.track({ userId: user.id, name: collaborationUserName });
-            if (presence && presence !== 'ok') setCollaborationStatus(`No se pudo publicar la presencia: ${presence}`);
-          }
-        });
-    };
-
-    void connect().catch((error: unknown) => {
-      console.error('[Workspace collaboration] Connection failed:', error);
-      if (active) setCollaborationStatus(error instanceof Error ? error.message : 'No se pudo conectar al canal colaborativo.');
-    });
-
-    return () => {
-      active = false;
-      if (persistTimer) clearTimeout(persistTimer);
-      if (pendingUpdates.length) void persistPendingUpdates();
-      text.unobserve(handleTextChange);
-      doc.off('update', handleDocUpdate);
-      if (channel) void createSupabaseClient().removeChannel(channel);
-      doc.destroy();
-      if (collaborationDocRef.current === doc) collaborationDocRef.current = null;
-    };
-  }, [
-    collaborationId,
-    collaborationInitialState,
-    collaborationUpdates,
-    collaborationUserId,
-    collaborationUserName,
-    defaultArtifact,
-    onArtifactChange,
-    setWorkspaceFiles,
-  ]);
+  const syncEdit = useCollaboration(collaboration, value => {
+    if (!defaultArtifact || defaultArtifact.content === value) return;
+    const next = editedArtifact(defaultArtifact, value);
+    onArtifactChange?.(next);
+    setWorkspaceFiles(useAppStore.getState().workspaceFiles.map(file => file.id === next.id
+      ? { ...file, content: value, updatedAt: next.updatedAt } : file));
+  }, setCollaborationStatus, setCollaboratorCount);
 
   const liveArtifact = defaultArtifact;
+  const [editingId, edit] = useState('');
+  const [requestId, setRequestId] = useState('');
+  const canRequestEdit = !collaboration && selectedWorkspaceFile && selectedWorkspaceFile.id === liveArtifact?.id && editableKind(selectedWorkspaceFile);
+  const editing = editingId === liveArtifact?.id;
+  const [slidePosition, slideTo] = useState({id:'', page:0});
+  const slideNumber = slidePosition.id === liveArtifact?.id ? slidePosition.page : 0;
+  const navigate = (page:number) => slideTo({id:liveArtifact?.id ?? '',page});
+  const [compact, setCompact] = useState(false);
+  const design = selectedWorkspaceFile?.design ?? 'classic';
+  const transition = selectedWorkspaceFile?.transition ?? (liveArtifact?.path.startsWith('presentaciones/') ? 'push' : 'none');
+  const customize = (patch: Pick<WorkspaceFile,'design'|'transition'>) => {
+    setWorkspaceFiles(useAppStore.getState().workspaceFiles.map(item => item.id === liveArtifact?.id ? {...item,...patch} : item));
+  };
 
   const fields = useMemo(() => liveArtifact?.type === 'document' && liveArtifact.language === 'markdown'
     ? templateFields(liveArtifact.content)
@@ -1070,15 +457,15 @@ export function WorkspaceCanvas({
           </body>
         </html>
       `;
-      const withAssets = inlineWorkspaceAssets(html, liveArtifact.path, workspaceFiles);
+      const withAssets = inlineWorkspaceAssets(styleWeb(html, design, transition), liveArtifact.path, workspaceFiles);
       return injectIntoHead(removeBrokenInlineScripts(withAssets), createConsoleDebugScript());
     }
 
     const content = sanitizeArtifactText(rawContent).trim();
     if (!content) return '<html><body style="padding:24px;color:#e5e7eb;background:#0a0a0c;">Sin contenido</body></html>';
 
-    if (lower.endsWith('.md') || /^(#\s|[-*]\s|\d+\.\s)/m.test(content) || content.includes('```')) {
-      return markdownToHtml(content, previewStyle);
+    if (liveArtifact.language === 'markdown' || lower.endsWith('.md') || /^(#\s|[-*]\s|\d+\.\s)/m.test(content) || content.includes('```')) {
+      return markdownToHtml(content, previewStyle, design);
     }
 
     return `
@@ -1088,7 +475,7 @@ export function WorkspaceCanvas({
         </body>
       </html>
     `;
-  }, [liveArtifact, previewStyle, workspaceFiles]);
+  }, [liveArtifact, previewStyle, workspaceFiles, design, transition]);
 
   const activeFileMeta = useMemo(
     () => (liveArtifact ? workspaceFiles.find((file) => file.path === liveArtifact.path) : undefined),
@@ -1103,15 +490,11 @@ export function WorkspaceCanvas({
   const isSheetArtifact = Boolean(liveArtifact && (
     activeFileMeta?.artifactKind === 'xlsx'
     || liveArtifact.path.toLowerCase().startsWith('hojas-calculo/')
-    || /\.xlsx?$/i.test(liveArtifact.path)
+    || /\.(xlsx?|csv)$/i.test(liveArtifact.path)
   ));
   const deckPreview = useMemo(
     () => (isDeckArtifact && liveArtifact ? parseSlideDeck(liveArtifact.content, liveArtifact.name) : null),
     [isDeckArtifact, liveArtifact],
-  );
-  const sheetPreview = useMemo(
-    () => (isSheetArtifact && liveArtifact ? parseSpreadsheet(liveArtifact.content) : []),
-    [isSheetArtifact, liveArtifact],
   );
   const projectHasRunnableApp = useMemo(() => {
     if (!liveArtifact) return false;
@@ -1146,11 +529,10 @@ export function WorkspaceCanvas({
   const updateActiveFile = (nextContent: string) => {
     if (!liveArtifact) return;
     const updatedArtifact = editedArtifact(liveArtifact, nextContent);
-    const collaborativeText = collaborationDocRef.current?.getText('content');
-    if (collaborativeText) applyTextDiff(collaborativeText, nextContent);
+    if (collaboration && !syncEdit(nextContent)) return;
     if (onArtifactChange) onArtifactChange(updatedArtifact);
     const currentFiles = useAppStore.getState().workspaceFiles;
-    setWorkspaceFiles(currentFiles.map((file) => file.path === liveArtifact.path
+    setWorkspaceFiles(currentFiles.map((file) => file.id === liveArtifact.id
       ? { ...file, content: nextContent, isModified: true, updatedAt: updatedArtifact.updatedAt }
       : file));
   };
@@ -1186,6 +568,7 @@ export function WorkspaceCanvas({
   };
 
   const handleGithubImport = async () => {
+    if (collaboration) { setGithubStatus('Abre tu espacio personal para importar archivos.'); return; }
     setGithubBusy(true);
     setGithubStatus('');
     try {
@@ -1242,7 +625,12 @@ export function WorkspaceCanvas({
         ?? importedFiles.find((file) => /^README\.md$/i.test(file.path))
         ?? importedFiles[0];
       if (!preferredFile) throw new Error('El repositorio no contiene archivos compatibles.');
-      setWorkspaceFiles([preferredFile, ...importedFiles.filter((file) => file.id !== preferredFile.id)]);
+      const previous = useAppStore.getState().workspaceFiles;
+      const paths = new Set(importedFiles.map(file => file.path));
+      if (previous.some(file => paths.has(file.path) && (file.isModified || !importedFiles.some(entry => entry.id === file.id)))) {
+        throw new Error('Hay archivos con las mismas rutas. Guarda los cambios o cambia sus nombres antes de importar.');
+      }
+      setWorkspaceFiles([preferredFile, ...importedFiles.filter(file => file.id !== preferredFile.id), ...previous.filter(file => !paths.has(file.path))]);
 
       const [owner, repository] = result.repository.split('/');
       setGithubRepo({ owner, repository, branch: result.branch, headSha: result.headSha });
@@ -1399,10 +787,17 @@ export function WorkspaceCanvas({
   };
 
   const handleImportFiles = async (files: FileList | File[] | null) => {
+    if (collaboration) { setGithubStatus('Abre tu espacio personal para importar archivos.'); return; }
     if (!files || files.length === 0) return;
     const [file] = Array.from(files);
     if (!file) return;
 
+    if (/\.(png|jpe?g|webp|pdf)$/i.test(file.name)) {
+      openStudio(file);
+      if (importInputRef.current) importInputRef.current.value = '';
+      setIsDraggingFile(false);
+      return;
+    }
     setIsImporting(true);
     try {
       const imported = await parseImportedFile(file);
@@ -1464,6 +859,7 @@ export function WorkspaceCanvas({
   };
 
   const applyTemplate = (template: CanvasTemplate) => {
+    if (collaboration) { setGithubStatus('Abre tu espacio personal para crear un proyecto.'); return; }
     applyImportedArtifact(createTemplateCopy(template, useAppStore.getState().workspaceFiles));
   };
 
@@ -1533,7 +929,7 @@ export function WorkspaceCanvas({
    * Devuelve el nombre descargado o null si falla (para usar el respaldo local).
    */
   const requestServerExport = async (kind: 'pdf' | 'docx' | 'pptx' | 'xlsx'): Promise<string | null> => {
-    if (!liveArtifact || navigator.onLine === false) return null;
+    if (design !== 'classic' || kind === 'xlsx' || (kind === 'pptx' && transition !== 'none') || previewStyle !== 'academic' || !liveArtifact || navigator.onLine === false) return null;
     const profile = useAppStore.getState();
     if (!profile.authUser || profile.settings.runtimeMode === 'local') return null;
     try {
@@ -1691,7 +1087,7 @@ export function WorkspaceCanvas({
 
     try {
       const base = artifactBaseName(liveArtifact.path);
-      const blob = await makeDocx({ title: base, content: liveArtifact.content });
+      const blob = await makeDocx({ title: base, content: liveArtifact.content }, design);
       downloadBlob(blob, base + '.docx');
       setExportNotice('Word descargado desde este dispositivo.');
     } catch {
@@ -1705,7 +1101,7 @@ export function WorkspaceCanvas({
     const isHtmlArtifact = lower.endsWith('.html') || lower.endsWith('.htm')
       || liveArtifact.type === 'web'
       || /<!doctype html|<html\b/i.test(liveArtifact.content);
-    const htmlContent = isHtmlArtifact ? liveArtifact.content : previewDoc;
+    const htmlContent = isHtmlArtifact ? styleWeb(liveArtifact.content, design, transition) : previewDoc;
     const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
     downloadBlob(blob, `${artifactBaseName(liveArtifact.path)}.html`);
     setExportNotice('Documento HTML descargado.');
@@ -1720,20 +1116,10 @@ export function WorkspaceCanvas({
       return;
     }
     try {
-      const sheets = parseSpreadsheet(liveArtifact.content);
-      const workbook = XLSX.utils.book_new();
-      if (sheets.length > 0) {
-        sheets.forEach((sheet, index) => {
-          const worksheet = XLSX.utils.aoa_to_sheet(sheet.rows);
-          XLSX.utils.book_append_sheet(workbook, worksheet, (sheet.name || `Hoja${index + 1}`).slice(0, 31));
-        });
-      } else {
-        const lines = liveArtifact.content.split('\n').map((line) => line.replace(/^#+\s*/, '').trim()).filter(Boolean);
-        const worksheet = XLSX.utils.aoa_to_sheet([['Contenido'], ...lines.map((line) => [line])]);
-        XLSX.utils.book_append_sheet(workbook, worksheet, 'Datos');
-      }
-      const buffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
-      const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      const sheets = editableTables(liveArtifact.content);
+      const fallback = parseSpreadsheet(liveArtifact.content);
+      const blob = await styledWorkbook(sheets.length ? sheets : fallback.length ? fallback :
+        [{name:'Datos',rows:[['Contenido'],...liveArtifact.content.split('\n').map(line => [line])]}],design);
       downloadBlob(blob, `${artifactBaseName(liveArtifact.path)}.xlsx`);
       setExportNotice('Hoja de cálculo Excel (.xlsx) descargada.');
     } catch (error) {
@@ -1757,8 +1143,9 @@ export function WorkspaceCanvas({
       const pptx = buildPresentation({
         title: extractReadableTitle('pptx', liveArtifact.content, base),
         content: liveArtifact.content,
-      });
-      await pptx.writeFile({ fileName: base + '.pptx' });
+      }, design);
+      const buffer = await pptx.write({outputType:'arraybuffer'}) as ArrayBuffer;
+      downloadBlob(await animatePptx(buffer,transition), base + '.pptx');
       setExportNotice('Presentación PowerPoint descargada.');
     } catch (err) {
       console.error('[Export PPTX] Error:', err);
@@ -1920,7 +1307,7 @@ export function WorkspaceCanvas({
         <input
           ref={importInputRef}
           type="file"
-          accept=".pdf,.docx,.pptx,.xlsx,.csv,.html,.md,.txt"
+          accept=".pdf,.docx,.pptx,.xlsx,.csv,.html,.md,.txt,.jpg,.jpeg,.png,.webp"
           className="hidden"
           onChange={(event) => void handleImportFiles(event.target.files)}
         />
@@ -1946,11 +1333,12 @@ export function WorkspaceCanvas({
               <Sparkles className="h-4 w-4" />
               <span className="text-xs font-semibold uppercase tracking-[0.2em]">Importar documento</span>
             </div>
-            <p className="text-sm text-slate-300">Arrastra un PDF, DOCX, PPTX, XLSX o CSV para editarlo.</p>
+            <p className="text-sm text-slate-300">Arrastra un PDF, una foto, DOCX, PPTX, XLSX o CSV para editarlo.</p>
             <button type="button" onClick={() => importInputRef.current?.click()} disabled={isImporting}
               className="mt-3 rounded-xl border border-violet-400/25 bg-violet-500/15 px-4 py-3 text-sm text-violet-100">
               {isImporting ? 'Importando…' : 'Elegir archivo'}
             </button>
+            <button type="button" className="ml-2 mt-3 rounded-xl border border-white/15 px-3 py-3 text-sm" onClick={() => openStudio()}>PDF y fotos</button>
           </div>
 
           <div className="rounded-2xl border border-purple-500/20 bg-purple-500/10 p-4">
@@ -1972,7 +1360,7 @@ export function WorkspaceCanvas({
                 <div className="mb-2 flex items-center justify-between">
                   <span className="text-sm font-medium text-white">{starter.name}</span>
                   <span className="rounded-full border border-purple-500/20 bg-purple-500/10 px-2 py-0.5 text-[9px] uppercase tracking-[0.12em] text-purple-200">
-                    {starter.type === 'web' ? 'Web' : starter.path.startsWith('presentaciones/') ? 'PPTX' : 'Word'}
+                    {starter.type === 'web' ? 'Web' : starter.path.startsWith('presentaciones/') ? 'PPTX' : starter.path.startsWith('hojas-calculo/') ? 'Excel' : 'Word'}
                   </span>
                 </div>
                 <p className="text-xs text-slate-400">{starter.path}</p>
@@ -2135,7 +1523,7 @@ export function WorkspaceCanvas({
           <input
             ref={importInputRef}
             type="file"
-            accept=".pdf,.docx,.pptx,.xlsx,.csv,.html,.md,.txt"
+            accept=".pdf,.docx,.pptx,.xlsx,.csv,.html,.md,.txt,.jpg,.jpeg,.png,.webp"
             className="hidden"
             onChange={(event) => void handleImportFiles(event.target.files)}
           />
@@ -2194,7 +1582,7 @@ export function WorkspaceCanvas({
                   <MonitorPlay className="h-3.5 w-3.5 text-purple-300" />
                   Vista previa
                 </div>
-                {previewSupportsStyles && (
+                {previewSupportsStyles && design === 'classic' && (
                   <select
                     value={previewStyle}
                     onChange={(event) => setPreviewStyle(event.target.value as typeof previewStyle)}
@@ -2208,6 +1596,22 @@ export function WorkspaceCanvas({
                 )}
               </div>
 
+              <div className="flex shrink-0 items-center gap-2 overflow-x-auto border-b border-white/10 bg-[#11141e] px-3 py-2 text-xs text-white [&>*]:shrink-0 [&>button]:rounded-lg [&>button]:bg-white/10 [&>button]:px-3 [&>button]:py-2 [&>select]:rounded-lg [&>select]:bg-slate-800 [&>select]:p-2">
+                <button type="button" aria-pressed={editing} onClick={() => edit(editing ? '' : liveArtifact.id)}>{editing ? 'Solo vista' : isSheetArtifact ? 'Editar celdas' : 'Editar en vivo'}</button>
+                {canRequestEdit && <button type="button" aria-expanded={requestId === liveArtifact.id}
+                  onClick={() => setRequestId(requestId === liveArtifact.id ? '' : liveArtifact.id)}>Pedir cambio</button>}
+                <select value={design} aria-label="Diseño" onChange={e => customize({design:e.target.value as Design})}>
+                  {Object.entries(designs).map(([id,theme]) => <option key={id} value={id}>{theme.name}</option>)}
+                </select>
+                {(isDeckArtifact || liveArtifact.type==='web') && <select value={transition} aria-label="Transición" onChange={e => customize({transition:e.target.value as Transition})}>
+                  {Object.entries(transitions).map(([id,name]) => <option key={id} value={id}>{name}</option>)}
+                </select>}
+                {liveArtifact.type==='web' && <button type="button" onClick={() => setCompact(!compact)}>{compact?'Escritorio':'Móvil'}</button>}
+                {!collaboration && <button type="button" onClick={() => openStudio()}>PDF y fotos</button>}
+              </div>
+              {canRequestEdit && requestId === liveArtifact.id && (
+                <RequestEdit key={liveArtifact.id} fileId={liveArtifact.id} name={liveArtifact.name} />
+              )}
               {fields.length > 0 && !collaboration && (
                 <details key={liveArtifact.id} className="max-h-[65%] shrink-0 overflow-y-auto border-b border-violet-400/20 bg-violet-400/[0.07] text-violet-100">
                   <summary className="cursor-pointer px-4 py-3 text-sm font-medium">Rellenar plantilla · {fields.length} campos</summary>
@@ -2238,19 +1642,23 @@ export function WorkspaceCanvas({
                   </form>
                 </details>
               )}
-              <div className="min-h-0 flex-1 overflow-hidden">
-                {projectHasRunnableApp ? (
+              <div className={editing && !isSheetArtifact ? 'grid min-h-0 flex-1 grid-rows-[38%_62%] overflow-hidden xl:grid-cols-[40%_60%] xl:grid-rows-1' : 'min-h-0 flex-1 overflow-hidden'}>
+                {editing && !isSheetArtifact && <SourceEditor key={liveArtifact.id} index={slideNumber} navigate={navigate} value={liveArtifact.content} change={updateActiveFile} kind={isDeckArtifact?'slide':liveArtifact.type==='web'?'web':'document'} />}
+                <div className="h-full min-h-0 min-w-0 overflow-hidden">
+                {isSheetArtifact ? (
+                  editing ? <SheetEditor key={liveArtifact.id} value={liveArtifact.content} change={updateActiveFile} design={design}/> :
+                  <SpreadsheetPreview design={design} key={liveArtifact.id} content={liveArtifact.content} title={liveArtifact.name} />
+                ) : projectHasRunnableApp ? (
                   <WebContainerRunner
                     files={workspaceFiles}
                     projectName={githubRepo ? `${githubRepo.owner}/${githubRepo.repository}` : liveArtifact.name}
                   />
                 ) : deckPreview && deckPreview.slides.length > 0 ? (
-                  <SlideDeckPreview key={liveArtifact.id} content={liveArtifact.content} title={liveArtifact.name} />
-                ) : sheetPreview.length > 0 ? (
-                  <SpreadsheetPreview key={liveArtifact.id} content={liveArtifact.content} title={liveArtifact.name} />
+                  <SlideDeckPreview page={slideNumber} navigate={navigate} dark={designs[design].dark} accent={designs[design].glow} effect={transition} key={liveArtifact.id} content={liveArtifact.content} title={liveArtifact.name} />
                 ) : (
                   <iframe
                     title="Workspace preview"
+                    style={{maxWidth: compact && liveArtifact.type === 'web' ? 390 : undefined,margin:'0 auto'}}
                     key={previewReloadKey}
                     srcDoc={previewDoc}
                     className="h-full w-full border-0 bg-[#0a0a0c]"
@@ -2259,6 +1667,7 @@ export function WorkspaceCanvas({
                     sandbox={liveArtifact.type === 'web' ? 'allow-scripts' : ''}
                   />
                 )}
+                </div>
               </div>
 
               {liveArtifact.type === 'web' && (
@@ -2333,7 +1742,7 @@ export function WorkspaceCanvas({
                   ))}
                 </div>
                 <div className="relative min-h-0 flex-1 overflow-hidden">
-                  <CodeEditor readOnly={false} inputRef={textareaRef} onSelection={handleSelection} />
+                  <CodeEditor onEdit={updateActiveFile} readOnly={false} inputRef={textareaRef} onSelection={handleSelection} />
                   {ghostMenu.visible && (
                     <div
                       className="absolute z-20 flex gap-1 rounded-lg border border-white/10 bg-[#17171e] p-1 shadow-xl"

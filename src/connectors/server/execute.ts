@@ -283,6 +283,7 @@ export async function executeConnectorRequest(params: {
   let credentials: Record<string, string> = {};
   let source: ConnectorSource = 'none';
   const provided = cleanConfig(params.config);
+  delete provided.googleSession;
   if (params.draft && action !== 'test') {
     return failOutcome('Una prueba no puede ejecutar acciones.', 'INVALID_ARGUMENT', 400);
   }
@@ -363,6 +364,7 @@ export function outcomeToJson(outcome: ConnectorExecutionOutcome): Record<string
     message: outcome.message,
     ...(outcome.ok ? {} : { error: outcome.message }),
     ...(outcome.code ? { code: outcome.code } : {}),
+    ...(outcome.code === 'GOOGLE_REAUTH' ? { needs_reauth: true } : {}),
     ...(outcome.data !== undefined ? { data: outcome.data } : {}),
     ...(outcome.url ? { url: outcome.url } : {}),
     ...(outcome.needsConfirmation ? { needsConfirmation: true } : {}),

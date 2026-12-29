@@ -51,15 +51,14 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'No se pudo cargar el artefacto compartido.' }, { status: 500 });
     }
 
-    const { data: updates, error: updatesError } = await supabase
-      .from('workspace_collaboration_updates')
-      .select('update_id, update_data')
-      .eq('collaboration_id', collaboration.id)
-      .order('created_at', { ascending: true })
-      .limit(5000);
-    if (updatesError) {
-      console.error('[Workspace collaboration] Failed to load update history:', updatesError);
-      return NextResponse.json({ error: 'No se pudo cargar el historial de coedición.' }, { status: 500 });
+    const updates: { update_id: string; update_data: string }[] = [];
+    for (;;) {
+      const { data, error } = await supabase.from('workspace_collaboration_updates')
+        .select('update_id, update_data').eq('collaboration_id', collaboration.id)
+        .order('created_at').order('update_id').range(updates.length, updates.length + 199);
+      if (error || !data) return NextResponse.json({ error: 'No se pudo cargar la coedición.' }, { status: 500 });
+      if (!data.length) break;
+      updates.push(...data);
     }
 
     return NextResponse.json({

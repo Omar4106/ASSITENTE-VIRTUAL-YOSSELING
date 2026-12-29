@@ -5,7 +5,9 @@ import { tryRapidApi } from '@/lib/services/media/rapidapi';
 import { tryCobaltInstances } from '@/lib/services/media/cobalt';
 import { tryBtchDownloader } from '@/lib/services/media/btch';
 import { tryTwitter } from '@/lib/services/media/twitter';
-import { tryYouTube } from '@/lib/services/media/youtube';
+import { cleanSocialLink, youtubeId } from '@/lib/social-links';
+import { tryYouTube, YouTubeAccessRequired, YouTubeUnavailable, YouTubeTemporaryError } from '@/lib/services/media/youtube';
+import { tryYouTubeYtDlp } from '@/lib/services/media/ytdlp';
 import type { ExtractResult } from '@/lib/services/media/types';
 
 export const runtime = 'nodejs';
@@ -291,12 +293,14 @@ function downloadSuccessResponse(
   format: MediaFormat,
   provider: string,
 ) {
-  const proxyUrl = buildProxyUrl(req, result.directUrl, result.filename, format);
+  const proxyUrl = result.mediaToken
+    ? buildLocalProxyUrl(result.mediaToken, result.filename, format)
+    : buildProxyUrl(req, result.directUrl, result.filename, format);
   return NextResponse.json(
     {
       success: true,
       downloadUrl: proxyUrl,
-      directUrl: result.directUrl,
+      directUrl: result.mediaToken ? proxyUrl : result.directUrl,
       filename: result.filename,
       format,
       provider,
@@ -308,7 +312,16 @@ function downloadSuccessResponse(
   );
 }
 
-function buildProxyUrl(req: NextRequest, directUrl: string, filename: string, format: MediaFormat): string {
+function buildLocalProxyUrl(token: string, filename: string, format: MediaFormat): string {
+  const params = new URLSearchParams({
+    yt: token,
+    f: filename,
+    fmt: format,
+  });
+  return `/api/media-proxy?${params.toString()}`;
+}
+
+function buildProxyUrl(_req: NextRequest, directUrl: string, filename: string, format: MediaFormat): string {
   const params = new URLSearchParams({
     u: directUrl,
     f: filename,
@@ -341,7 +354,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ success: false, error: 'Solicitud inválida.' }, { status: 400 });
   }
 
-  url = sanitizeInput(url).trim();
+  url = cleanSocialLink(sanitizeInput(url));
+  const id = youtubeId(url);
+  if (id) url = 'https://www.youtube.com/watch?v=' + id;
   if (!url || !SOCIAL_URL_PATTERN.test(url)) {
     return NextResponse.json(
       {
@@ -358,28 +373,24 @@ export async function POST(req: NextRequest) {
     const resolvedUrl = normalizeTwitterUrl(stripTrackingParams(await resolveShortenedUrl(cleanedUrl)));
 
     // 1. Extractores nativos verificados (X/Twitter y YouTube)
-    const nativeExtractors: Array<{
-      provider: string;
-      match: boolean;
-      run: () => Promise<ExtractResult | null>;
-    }> = [
-      {
-        provider: 'fxtwitter',
-        match: /(^|\.)((twitter|x)\.com)$/i.test(safeHostname(resolvedUrl)),
-        run: () => tryTwitter(resolvedUrl, format),
-      },
-      {
-        provider: 'youtube-innertube',
-        match: /(^|\.)((youtube\.com)|youtu\.be)$/i.test(safeHostname(resolvedUrl)),
-        run: () => tryYouTube(resolvedUrl, format),
-      },
-    ];
+    if (/(^|\.)((twitter|x)\.com)$/i.test(safeHostname(resolvedUrl))) {
+      const result = await tryTwitter(resolvedUrl, format);
+      if (result) return downloadSuccessResponse(req, result, format, 'fxtwitter');
+    }
 
-    for (const extractor of nativeExtractors) {
-      if (!extractor.match) continue;
-      const result = await extractor.run();
-      if (!result) continue;
-      return downloadSuccessResponse(req, result, format, extractor.provider);
+    if (/(^|\.)((youtube\.com)|youtu\.be)$/i.test(safeHostname(resolvedUrl))) {
+      let innerTubeError: unknown = null;
+      try {
+        const result = await tryYouTube(resolvedUrl, format);
+        if (result) return downloadSuccessResponse(req, result, format, 'youtube-innertube');
+      } catch (error) {
+        innerTubeError = error;
+      }
+
+      const hosted = process.env.VERCEL === "1" || Boolean(process.env.VERCEL_ENV) || process.env.YOSSELING_REQUIRE_ALLOWLIST === "1";
+      const fallback = hosted ? null : await tryYouTubeYtDlp(resolvedUrl, format, req.signal);
+      if (fallback) return downloadSuccessResponse(req, fallback, format, 'youtube-yt-dlp');
+      if (innerTubeError) throw innerTubeError;
     }
 
     // 1b. Fallback directo a Cobalt API (FB, IG, X)
@@ -421,6 +432,15 @@ export async function POST(req: NextRequest) {
       { status: 200 },
     );
   } catch (err) {
+    if (err instanceof YouTubeTemporaryError) {
+      return NextResponse.json({ success: false, error: err.message }, { status: 503, headers: { 'Retry-After': '60' } });
+    }
+    if (err instanceof YouTubeUnavailable) {
+      return NextResponse.json({ success: false, code: 'YOUTUBE_UNAVAILABLE', error: err.message }, { status: 422 });
+    }
+    if (err instanceof YouTubeAccessRequired) {
+      return NextResponse.json({ success: false, code: 'YOUTUBE_LOGIN_REQUIRED', error: err.message }, { status: 403 });
+    }
     console.error('[Yosseling Download] Unexpected error:', err);
     return NextResponse.json(
       { success: false, error: 'No pude procesar este enlace en este momento. Intenta con otro enlace.' },

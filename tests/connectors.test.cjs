@@ -21,10 +21,18 @@ function load(file, deps = {}, globals = {}) {
 
 const env = { getEnvVar: key => key === 'ENCRYPTION_KEY' ? 'a'.repeat(64) : 'demo' };
 const crypto = load('src/connectors/server/crypto.ts', { '@/lib/env': env, 'node:crypto': require('node:crypto') });
-const oauth = load('src/connectors/server/oauth.ts', { '@/lib/env': env, 'node:crypto': require('node:crypto'), './crypto': crypto });
+const oauth = load('src/connectors/server/oauth.ts', { '@/lib/google-scopes': load('lib/google-scopes.ts'), '@/lib/env': env, 'node:crypto': require('node:crypto'), './crypto': crypto });
 const client = load('lib/connectors.ts');
 const types = load('src/connectors/types.ts');
-const gmail = fetch => load('src/connectors/executors/gmail.ts', { '../types': types, '../server/oauth': oauth }, { fetch }).executeGmail;
+const gmail = fetch => {
+  const google = load('src/connectors/server/google.ts', {
+    'server-only': {}, '@/lib/google-scopes': load('lib/google-scopes.ts'), '../types': types,
+    './oauth': oauth, './crypto': crypto, './secure-tokens': load('src/connectors/server/secure-tokens.ts', {
+      'server-only': {}, './supabase-store': {}, './crypto': crypto,
+    }), './supabase-store': {},
+  }, { fetch });
+  return load('src/connectors/executors/gmail.ts', { '../types': types, '../server/google': google }).executeGmail;
+};
 const credentials = { email: 'prueba@example.test', accessToken: 'old', refreshToken: 'refresh' };
 
 test('El estado OAuth solo se acepta para la misma sesión, usuario, proveedor y retorno', () => {

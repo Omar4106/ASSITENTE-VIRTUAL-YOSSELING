@@ -14,6 +14,7 @@ export function createClient() {
   }
 
   browserClient = createBrowserClient(supabaseUrl, supabaseAnonKey, {
+    auth: { detectSessionInUrl: false },
     cookieOptions: {
       sameSite: 'lax',
       secure: window.location.protocol === 'https:',

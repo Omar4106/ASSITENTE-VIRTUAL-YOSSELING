@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { BlockedDestination, getPublicWeb } from '@/lib/public-web';
 import { checkRateLimit, getClientIp } from '@/lib/security';
-import { BROWSER_UA_DESKTOP } from '@/lib/services/media/types';
+import { BROWSER_UA_DESKTOP, type MediaFormat } from '@/lib/services/media/types';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -26,6 +26,105 @@ function parseRangeHeader(value: string | null): { start: number; end?: number }
   return { start, end };
 }
 
+const LOCAL_MEDIA_TOKEN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function serveLocalYoutubeMedia(
+  token: string,
+  format: MediaFormat,
+  filenameParam: string,
+  rangeHeader: string | null,
+): Promise<NextResponse> {
+  if (!LOCAL_MEDIA_TOKEN.test(token)) {
+    return NextResponse.json({ success: false, error: 'Enlace de descarga temporal no válido.' }, { status: 400 });
+  }
+
+  const fs = process.getBuiltinModule('node:fs');
+  const fsp = process.getBuiltinModule('node:fs/promises');
+  const stream = process.getBuiltinModule('node:stream');
+  const os = process.getBuiltinModule('node:os');
+  const path = process.getBuiltinModule('node:path');
+  if (!fs || !fsp || !stream || !os || !path) {
+    return NextResponse.json({ success: false, error: 'El servidor no puede servir archivos temporales.' }, { status: 500 });
+  }
+  const filePath = path.join(os.tmpdir(), 'yosseling-youtube', token.toLowerCase() + '.' + (format === 'mp3' ? 'mp3' : 'mp4'));
+
+  let info;
+  try {
+    info = await fsp.stat(filePath);
+  } catch {
+    return NextResponse.json(
+      { success: false, error: 'El archivo temporal ya no está disponible. Vuelve a intentar la descarga.' },
+      { status: 404 },
+    );
+  }
+  if (!info.isFile() || !info.size) {
+    await fsp.unlink(filePath).catch(() => undefined);
+    return NextResponse.json({ success: false, error: 'El archivo temporal está vacío.' }, { status: 404 });
+  }
+  if (info.size > MAX_BYTES) {
+    await fsp.unlink(filePath).catch(() => undefined);
+    return NextResponse.json({ success: false, error: 'El archivo supera 256 MB.' }, { status: 413 });
+  }
+
+  let start = 0;
+  let end = info.size - 1;
+  let status = 200;
+  const range = rangeHeader ? parseRangeHeader(rangeHeader) : null;
+  if (range) {
+    if (Number.isNaN(range.start)) {
+      if (range.end === undefined || range.end <= 0) {
+        return NextResponse.json(
+          { success: false, error: 'El rango solicitado no es válido para este archivo.' },
+          { status: 416, headers: { 'Content-Range': `bytes */${info.size}` } },
+        );
+      }
+      start = Math.max(0, info.size - range.end);
+    } else {
+      start = range.start;
+      if (range.end !== undefined) end = Math.min(range.end, info.size - 1);
+    }
+    if (start >= info.size || end < start) {
+      return NextResponse.json(
+        { success: false, error: 'El rango solicitado no es válido para este archivo.' },
+        { status: 416, headers: { 'Content-Range': `bytes */${info.size}` } },
+      );
+    }
+    status = 206;
+  }
+
+  const fallbackExt = format === 'mp3' ? 'mp3' : 'mp4';
+  const filename = safeFilename(filenameParam, fallbackExt);
+  const contentType = format === 'mp3' ? 'audio/mpeg' : 'video/mp4';
+  const nodeStream = fs.createReadStream(filePath, { start, end });
+  // El archivo se borra al completar una descarga entera; los rangos parciales
+  // quedan disponibles para reanudar y la limpieza periódica elimina los demás.
+  if (status === 200) {
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      fsp.unlink(filePath).catch(() => undefined);
+    };
+    nodeStream.once('end', cleanup);
+  }
+
+  const headers = new Headers();
+  headers.set('Content-Type', contentType);
+  headers.set('Content-Length', String(end - start + 1));
+  headers.set('X-Content-Type-Options', 'nosniff');
+  headers.set('Content-Security-Policy', "default-src 'none'; sandbox");
+  headers.set(
+    'Content-Disposition',
+    `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+  );
+  headers.set('Cache-Control', 'no-store');
+  headers.set('Accept-Ranges', 'bytes');
+  if (status === 206) headers.set('Content-Range', `bytes ${start}-${end}/${info.size}`);
+
+  const body = stream.Readable.toWeb(nodeStream) as unknown as ReadableStream<Uint8Array>;
+  return new NextResponse(body, { status, headers });
+}
+
 /**
  * Same-origin proxy that streams remote media with Content-Disposition: attachment
  * so the browser forces a native download (no player iframe, no CORS blocks).
@@ -44,6 +143,17 @@ export async function GET(req: NextRequest) {
   const target = req.nextUrl.searchParams.get('u') ?? '';
   const filenameParam = req.nextUrl.searchParams.get('f') ?? 'yosseling_media.mp4';
   const format = (req.nextUrl.searchParams.get('fmt') ?? 'mp4').toLowerCase();
+  const localToken = req.nextUrl.searchParams.get('yt');
+  if (localToken !== null) {
+    if (process.env.VERCEL === "1" || Boolean(process.env.VERCEL_ENV) || process.env.YOSSELING_REQUIRE_ALLOWLIST === "1") return NextResponse.json({error:"El archivo local no existe en el servicio alojado."},{status:404});
+    return serveLocalYoutubeMedia(
+      localToken,
+      format === 'mp3' ? 'mp3' : 'mp4',
+      filenameParam,
+      req.headers.get('range'),
+    );
+  }
+  const rangeHeader = req.headers.get('range');
 
   let parsed: URL;
   try {
@@ -56,7 +166,6 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ success: false, error: 'Origen no permitido.' }, { status: 400 });
   }
 
-  const rangeHeader = req.headers.get('range');
   const upstreamHeaders: Record<string, string> = {
     'User-Agent': BROWSER_UA_DESKTOP,
     'Accept': '*/*',
@@ -82,13 +191,17 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ success: false, error: message }, { status });
     }
 
-    const ext = format === 'mp3' ? 'mp3' : 'mp4';
-    const filename = safeFilename(filenameParam, ext);
     const contentType = (upstream.headers.get('content-type') || 'application/octet-stream').split(';')[0].trim().toLowerCase();
     if (!/^(?:(?:video|audio)\/[a-z0-9.+-]+|application\/octet-stream)$/.test(contentType)) {
       await upstream.body.cancel().catch(() => undefined);
       return NextResponse.json({ success: false, error: 'El enlace no contiene audio o vídeo.' }, { status: 415 });
     }
+    const types: Record<string, string> = {
+      'video/mp4': 'mp4', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/mpeg': 'mp3',
+      'audio/webm': 'webm', 'video/webm': 'webm', 'audio/ogg': 'ogg', 'audio/wav': 'wav',
+    };
+    const supplied = filenameParam.match(/\.(m4a|webm|mp4|mp3|ogg|wav)$/i)?.[1]?.toLowerCase();
+    const filename = safeFilename(filenameParam, types[contentType] || supplied || (format === 'mp3' ? 'mp3' : 'mp4'));
     if (Number(upstream.headers.get('content-length')) > MAX_BYTES) {
       await upstream.body.cancel().catch(() => undefined);
       return NextResponse.json({ success: false, error: 'El archivo supera 256 MB.' }, { status: 413 });

@@ -22,6 +22,7 @@ import {
   decryptStoredConnector,
   type StoreResult,
 } from '@/src/connectors/server/supabase-store';
+import { googleStatus } from '@/src/connectors/server/google';
 import { recordConnectorAudit } from '@/src/connectors/server/audit';
 
 export const runtime = 'nodejs';
@@ -71,7 +72,7 @@ function publicRow(row: {
     id: row.connector,
     name: row.name,
     enabled: row.enabled,
-    values: row.connector === 'gmail' ? { email: row.values.email }
+    values: (row.connector === 'gmail' || row.connector === 'calendar') ? { email: row.values.email }
       : row.connector === 'github' ? { defaultRepo: row.values.defaultRepo } : {},
     ...(row.custom ? { custom: row.custom } : {}),
     updatedAt: row.updatedAt,
@@ -130,10 +131,14 @@ export async function GET(request: NextRequest) {
     });
   }
 
-  // Enriquecer conectores con metadatos adicionales (email, oauth, mode) y flags de hub
-  const connectorsWithMeta = listed.data.connectors.map((connector) => {
-    // El row ya incluye email/oauth/mode gracias a mapRowToStored actualizado
-    return publicRow(connector);
+  const rows = listed.data.connectors;
+  const needsAuth = rows.some(row => row.values.googleSession === '1')
+    ? await googleStatus(user.id).catch(() => null) : null;
+  const connectorsWithMeta = rows.map(connector => {
+    const view = publicRow(connector);
+    if (connector.values.googleSession !== '1' || (view.id !== 'gmail' && view.id !== 'calendar')) return view;
+    const needs_reauth = needsAuth?.(view.id) ?? false;
+    return { ...view, needs_reauth, configured: Boolean(needsAuth) && view.configured && !needs_reauth, oauth: true };
   });
 
   return noStore({
@@ -165,7 +170,7 @@ export async function POST(request: NextRequest) {
     customSpec = validated.spec;
   }
 
-  const builtinIds = new Set(['gmail', 'github', 'supabase', 'slack', 'discord', 'ollama']);
+  const builtinIds = new Set(['gmail', 'calendar', 'github', 'supabase', 'slack', 'discord', 'ollama']);
   let connectorId = normalizeConnectorId(body.connectorId ?? body.id ?? '');
   if (customSpec) {
     if (!connectorId) connectorId = normalizeConnectorId(`custom_${customSpec.name}`);
@@ -179,7 +184,9 @@ export async function POST(request: NextRequest) {
     return fail('Conector no soportado o inexistente.', 'CONNECTOR_NOT_FOUND', 400);
   }
 
+  if (connectorId === 'calendar') return fail('Conecta Calendar iniciando sesión con Google.', 'GOOGLE_REAUTH', 403);
   const values = cleanValues(body.values);
+  delete values.googleSession;
   const enabled = body.enabled === true;
 
   if (enabled) {

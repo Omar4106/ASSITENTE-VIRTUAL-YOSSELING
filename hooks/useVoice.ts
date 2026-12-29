@@ -247,6 +247,7 @@ function speakWithBrowserTTS(
     });
   };
   utter.onboundary = (e) => {
+    window.dispatchEvent(new CustomEvent('yosseling:voice-level', { detail: 0.65 + (e.charIndex % 12) / 10 }));
     if (isCurrent() && e.name === 'word') {
       const pct = text.length > 0 ? Math.min(100, Math.round((e.charIndex / text.length) * 100)) : 0;
       setVoiceState((state) => ({
@@ -572,6 +573,7 @@ export function useVoice() {
       let wordIdx = 0;
 
       audio.ontimeupdate = () => {
+        window.dispatchEvent(new CustomEvent('yosseling:voice-level', { detail: audio.paused ? .6 : 1.1 + .7 * Math.sin(audio.currentTime * 12) }));
         const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
         const cur = audio.currentTime;
         const pct = dur > 0 ? Math.min(100, (cur / dur) * 100) : 0;

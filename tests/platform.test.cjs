@@ -55,6 +55,7 @@ for (const guest of [false, true]) test('FreeLLMAPI filtra mensajes de sistema y
   const route = load('app/api/chat/route.ts', {
     'next/server': { NextResponse: Response },
     '@/lib/freellmapi': api,
+    '@/lib/model-routing': load('lib/model-routing.ts', {}, { process: { env } }),
     '@/lib/personality': { buildSystemPrompt: () => 'Asistente de prueba' },
     '@/lib/response-sanitizer': { containsSocialLink: () => false },
     '@/lib/security': { getClientIp: () => 'test', checkRateLimit: () => ({ allowed: true }) },

@@ -4,7 +4,6 @@ import { useEffect, useState } from 'react';
 import { preparePrivateSpace } from '@/lib/supabase/guest';
 import { WorkspaceCanvas } from '@/components/workspace/WorkspaceCanvas';
 import { useAppStore } from '@/lib/store';
-import type { WorkspaceLanguage } from '@/types';
 
 type JoinedCollaboration = {
   collaborationId: string;
@@ -26,7 +25,7 @@ export function WorkspaceCollaborationEntry({ inviteId }: { inviteId: string }) 
     name: string;
     type: 'document' | 'web';
     content: string;
-    language: WorkspaceLanguage;
+    language: 'markdown' | 'html' | 'json' | 'typescript' | 'javascript' | 'css' | 'python' | 'jsx' | 'tsx' | 'py';
     path: string;
     createdAt: number;
     updatedAt: number;

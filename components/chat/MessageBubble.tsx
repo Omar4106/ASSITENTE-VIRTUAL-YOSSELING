@@ -1,5 +1,7 @@
 'use client';
 
+import { memo } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useState, useCallback, useEffect } from 'react';
 import Image from 'next/image';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -12,6 +14,8 @@ import { useAppStore } from '@/lib/store';
 import { useHydrated } from '@/components/ui/ClientOnly';
 import type { Message } from '@/types';
 import { cn } from '@/lib/utils';
+import { openTaskPanel } from '@/lib/task-panel';
+import { socialLinks } from '@/lib/social-links';
 import { MediaDownloader } from './MediaDownloader';
 
 interface Props {
@@ -327,8 +331,13 @@ function AutoIllustration({ prompt }: { prompt: string }) {
   );
 }
 
-export function MessageBubble({ message, chatId, onSpeak }: Props) {
-  const { deleteMessage, regenerateResponse, editMessage, settings } = useAppStore();
+export const MessageBubble = memo(function MessageBubble({ message, chatId, onSpeak }: Props) {
+  const { deleteMessage, regenerateResponse, editMessage, settings } = useAppStore(useShallow(state => ({
+    deleteMessage: state.deleteMessage,
+    regenerateResponse: state.regenerateResponse,
+    editMessage: state.editMessage,
+    settings: state.settings,
+  })));
   const isMounted = useHydrated();
   const [copied, setCopied] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
@@ -363,12 +372,7 @@ export function MessageBubble({ message, chatId, onSpeak }: Props) {
 
   const isEmptyStreaming = !isUser && message.isStreaming && !message.content && !message.reasoning && !message.imageUrl && !message.isMediaGenerating;
 
-  const socialUrl = isUser && message.content
-    ? (() => {
-        const SOCIAL_URL_REGEX = /https?:\/\/(?:www\.|m\.)?(?:vt\.tiktok\.com|vm\.tiktok\.com|tiktok\.com|instagram\.com\/(?:reel|p|reels|tv)\/|instagr\.am|reel\.instagram\.com|facebook\.com\/(?:share\/v\/|share\/r\/|share\/|watch\/?|reel\/|videos\/)?|fb\.watch|fb\.gg|youtu\.be|youtube\.com\/(?:watch|shorts|embed)|twitter\.com|x\.com|pinterest\.com|pin\.it|reddit\.com|redd\.it)\S+/i;
-        return message.content.match(SOCIAL_URL_REGEX)?.[0] ?? null;
-      })()
-    : null;
+  const urls = isUser && message.content ? socialLinks(message.content) : [];
 
   const userAvatar = settings.userAvatar;
 
@@ -492,14 +496,13 @@ export function MessageBubble({ message, chatId, onSpeak }: Props) {
                     <span className="absolute inset-0 rounded-full border-2 border-cyan-400/30 border-t-cyan-300 animate-spin" />
                     <span className="absolute inset-2 rounded-full border-2 border-purple-400/20 border-b-purple-300 animate-spin" style={{ animationDirection: 'reverse', animationDuration: '1.2s' }} />
                   </div>
-                  <p className="text-xs text-cyan-100/90 font-medium">Generando tu imagen HD 1024×1024…</p>
-                  <p className="text-[10px] text-[#B3B3B3]/70">Sin marcas de agua</p>
+                  <p className="text-xs text-cyan-100/90 font-medium">Generando tu imagen…</p>
                 </div>
               )}
               {message.imageUrl && !message.videoUrl && (
-                <a href={message.imageUrl} target="_blank" rel="noopener noreferrer" className="media-frame mt-2 block overflow-hidden rounded-xl border border-white/10">
+                <a href={message.imageUrl} download={message.imageUrl.startsWith('data:image/png;') ? 'paisaje.png' : undefined} target="_blank" rel="noopener noreferrer" className="media-frame mt-2 block overflow-hidden rounded-xl border border-white/10">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={message.imageUrl} alt="Imagen generada por Yosseling" className="max-h-[520px] w-full object-cover" />
+                  <img src={message.imageUrl} alt="Imagen generada por Yosseling" className="max-h-[520px] w-full object-contain" />
                 </a>
               )}
               {message.audioUrl && (
@@ -507,7 +510,7 @@ export function MessageBubble({ message, chatId, onSpeak }: Props) {
                   <audio controls preload="none" className="w-full" src={message.audioUrl}>
                     Tu navegador no puede reproducir este audio.
                   </audio>
-                  <a href={message.audioUrl} download className="mt-2 inline-flex text-xs text-cyan-200 hover:text-cyan-100">
+                  <a href={message.audioUrl} download={message.audioUrl.startsWith('data:audio/wav;') ? 'ambiente.wav' : true} className="mt-2 inline-flex text-xs text-cyan-200 hover:text-cyan-100">
                     Descargar audio
                   </a>
                 </div>
@@ -517,7 +520,7 @@ export function MessageBubble({ message, chatId, onSpeak }: Props) {
                   <video controls playsInline preload="metadata" className="max-h-[520px] w-full" src={message.videoUrl}>
                     Tu navegador no puede reproducir este video.
                   </video>
-                  <a href={message.videoUrl} download className="m-3 inline-flex text-xs text-cyan-200 hover:text-cyan-100">
+                  <a href={message.videoUrl} download={message.videoUrl.startsWith('data:video/webm;') ? 'paisaje.webm' : 'paisaje.mp4'} className="m-3 inline-flex text-xs text-cyan-200 hover:text-cyan-100">
                     Descargar video
                   </a>
                 </div>
@@ -585,9 +588,11 @@ export function MessageBubble({ message, chatId, onSpeak }: Props) {
                 <span className="typing-cursor" />
               )}
 
-              {socialUrl && (
-                <MediaDownloader url={socialUrl} />
-              )}
+              {urls.length > 3 && <button className="my-2 rounded-xl border border-cyan-300/30 px-3 py-2 text-xs text-cyan-200" onClick={() => openTaskPanel('batch', message.content)}>Gestionar los {urls.length} enlaces</button>}
+              {urls.slice(0, 3).map(url => <MediaDownloader key={url} url={url} />)}
+              {urls.length > 3 && <details className="text-xs"><summary className="cursor-pointer">Ver otros {urls.length - 3} enlaces</summary>
+                {urls.slice(3).map(url => <a key={url} className="block break-all py-1 underline" href={url} target="_blank" rel="noopener noreferrer">{url}</a>)}
+              </details>}
             </>
           )}
 
@@ -635,7 +640,7 @@ export function MessageBubble({ message, chatId, onSpeak }: Props) {
       )}
     </motion.div>
   );
-}
+});
 
 function ActionBtn({
   icon, label, onClick, danger

@@ -173,12 +173,17 @@ export function failResult(
  * Envuelve la ejecución de un conector para convertir excepciones en errores
  * claros y nunca filtrar stack traces al cliente.
  */
+export class ConnectorFailure extends Error {
+  constructor(message: string, readonly code: string, readonly status: number) { super(message); }
+}
+
 export async function safeExecute(
   fn: () => Promise<ConnectorExecutionResult>,
 ): Promise<ConnectorExecutionResult> {
   try {
     return await fn();
   } catch (error) {
+    if (error instanceof ConnectorFailure) return failResult(error.message, error.code, error.status);
     if (error instanceof Error && error.name === 'AbortError') {
       return failResult('La operación fue cancelada.', 'ABORTED', 499);
     }

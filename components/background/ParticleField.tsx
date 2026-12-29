@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { useMounted } from '@/hooks/useMounted';
 
 interface Particle {
   x: number;
@@ -53,7 +52,6 @@ function spawnParticle(W: number, H: number, intensity: number): Particle {
 }
 
 export function ParticleField({ isListening, isStreaming, getMousePos }: Props) {
-  const isMounted = useMounted();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const particlesRef = useRef<Particle[]>([]);
   const lastSpawnRef = useRef(0);
@@ -63,9 +61,7 @@ export function ParticleField({ isListening, isStreaming, getMousePos }: Props) 
     propsRef.current = { isListening: Boolean(isListening), isStreaming: Boolean(isStreaming), getMousePos };
   }, [isListening, isStreaming, getMousePos]);
 
-
   useEffect(() => {
-    if (!isMounted) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -182,9 +178,7 @@ export function ParticleField({ isListening, isStreaming, getMousePos }: Props) 
       cancelAnimationFrame(raf);
       window.removeEventListener('resize', resize);
     };
-  }, [isMounted]);
-
-  if (!isMounted) return null;
+  }, []);
 
   return (
     <canvas

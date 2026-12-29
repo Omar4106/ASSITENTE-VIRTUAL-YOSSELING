@@ -1,3 +1,4 @@
+import { googleLoginOptions } from '@/lib/google-scopes';
 import { randomBytes } from 'node:crypto';
 import { getEnvVar } from '@/lib/env';
 import { signState, verifyState } from './crypto';
@@ -27,9 +28,9 @@ export function startAuthorization(provider: string, clientId: string, userId: s
     redirect_uri: redirectUri,
     state,
     scope: gmail
-      ? 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send'
+      ? googleLoginOptions.scopes
       : 'repo',
-    ...(gmail ? { response_type: 'code', access_type: 'offline', prompt: 'consent' } : { allow_signup: 'false' }),
+    ...(gmail ? { response_type: 'code', ...googleLoginOptions.queryParams } : { allow_signup: 'false' }),
   }).toString();
   return { nonce, url: url.href };
 }

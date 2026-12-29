@@ -7,7 +7,7 @@
  */
 import type { CustomConnectorSpec } from '@/src/connectors/types';
 
-export type ConnectorId = 'gmail' | 'github' | 'supabase' | 'slack' | 'discord' | 'ollama';
+export type ConnectorId = 'gmail' | 'calendar' | 'github' | 'supabase' | 'slack' | 'discord' | 'ollama';
 
 export interface ConnectorField {
   key: string;
@@ -42,6 +42,7 @@ export interface ConnectorConfig {
   enabled: boolean;
   values: Record<string, string>;
   configured?: boolean;
+  needs_reauth?: boolean;
   custom?: CustomConnectorSpec;
   name?: string;
   updatedAt?: string | null;
@@ -62,6 +63,7 @@ export interface ConnectorResult {
   url?: string;
   code?: string;
   needsConfirmation?: boolean;
+  needs_reauth?: boolean;
   source?: string;
 }
 
@@ -71,6 +73,7 @@ export interface ServerConnectorRow {
   enabled: boolean;
   values: Record<string, string>;
   configured?: boolean;
+  needs_reauth?: boolean;
   custom?: CustomConnectorSpec;
   updatedAt?: string | null;
 }
@@ -140,7 +143,19 @@ export const CONNECTORS: ConnectorDefinition[] = [
     ],
     actions: [
       { id: 'send_email', label: 'Enviar correo', example: 'Envía un correo a ana@ejemplo.com con asunto «Hola» y mensaje «Nos vemos mañana».', destructive: true },
+      { id: 'read_message', label: 'Leer y analizar', example: 'Resume el último correo de Ana en Gmail.' },
+      { id: 'mark_read', label: 'Marcar como leído', example: 'Marca como leído el correo 18dbfca2.', destructive: true },
       { id: 'list_messages', label: 'Listar correos recientes', example: 'Busca mis 5 correos no leídos de la última semana.' },
+    ],
+  },
+  {
+    id: 'calendar',
+    name: 'Google Calendar', badge: 'Agenda', fields: [],
+    description: 'Consulta la agenda y confirma antes de crear o editar un evento.',
+    actions: [
+      { id: 'list_events', label: 'Ver eventos', example: 'Muestra mi calendario de mañana.' },
+      { id: 'create_event', label: 'Crear evento', example: 'Crea un evento "Reunión" mañana de 10:00 a 11:00.', destructive: true },
+      { id: 'update_event', label: 'Editar evento', example: 'Edita el evento abc123 "Reunión de equipo".', destructive: true },
     ],
   },
   {
@@ -345,8 +360,9 @@ export function isConnectorConfigured(id: string, configs?: ConnectorConfigs): b
   const source = configs ?? loadConnectorConfigs();
   const definition = getConnectorDefinition(id, source);
   const config = source[id];
-  if (!definition || !config?.enabled) return false;
+  if (!definition || !config?.enabled || config.needs_reauth) return false;
   if (config.configured !== undefined) return config.configured;
+  if (id === 'calendar') return false;
   if (id === 'ollama') return true;
   const values = config.values ?? {};
   if (id === 'gmail') {
@@ -419,7 +435,7 @@ function parseRepo(text: string): { repo: string; rest: string } | null {
  */
 export function detectConnectorIntent(input: string): ConnectorRequest | null {
   const raw = input.trim();
-  const text = normalizeText(raw);
+  const text = normalizeText(raw).toLowerCase();
   if (!text || /\?\s*$/.test(text)) return null;
   if (/^(?:como|que|cuando|donde|por que|explica|que es)\b/.test(text)) return null;
 
@@ -449,12 +465,42 @@ export function detectConnectorIntent(input: string): ConnectorRequest | null {
     return { connector: messenger, action: 'send_message', params: { message } };
   }
 
+  if (/^marca como leido (?:el )?(?:correo|mensaje) [A-Za-z0-9_-]+[.]?$/.test(text)) {
+    return { connector: 'gmail', action: 'mark_read', params: { id: raw.replace(/[.]$/, '').split(/\s+/).pop() } };
+  }
+  if (/^(?:lista|muestra|revisa|consulta|analiza|lee|crea|agrega|edita|cambia|modifica)\b/.test(text) && /\b(?:calendario|agenda|eventos?|calendar)\b/.test(text)) {
+    const write = /^(crea|agrega|edita|cambia|modifica)\b/.test(text);
+    const edit = /^(edita|cambia|modifica)\b/.test(text);
+    const title = raw.match(/["«“]([^"»”\n]{1,300})["»”]/)?.[1];
+    const id = edit && raw.match(/evento\s+([\w-]{1,256})\b/i)?.[1];
+    const day = text.match(/\b(hoy|manana|\d{4}-\d\d-\d\d)\b/)?.[1];
+    const hours = text.match(/\b([01]?\d|2[0-3]):([0-5]\d)\s*(?:a(?: las)?|-)\s*([01]?\d|2[0-3]):([0-5]\d)\b/);
+    const params: Record<string, unknown> = {};
+    if (day) {
+      const start = day.includes('-') ? new Date(day + 'T00:00:00') : new Date();
+      if (day === 'manana') start.setDate(start.getDate() + 1);
+      if (Number.isNaN(start.getTime()) || (day.includes('-') && start.getDate() !== Number(day.slice(-2)))) return null;
+      start.setHours(0, 0, 0, 0);
+      const end = new Date(start);
+      if (hours) {
+        start.setHours(+hours[1], +hours[2]);
+        end.setHours(+hours[3], +hours[4]);
+      } else end.setDate(end.getDate() + 1);
+      params.start = start.toISOString();
+      params.end = end.toISOString();
+    }
+    if (!write) return { connector: 'calendar', action: 'list_events', params };
+    if (edit && !id || !edit && (!title || !hours) || Boolean(hours) !== Boolean(day) || !title && !hours) return null;
+    return { connector: 'calendar', action: edit ? 'update_event' : 'create_event', params: { ...params, ...(id && { id }), ...(title && { title }) } };
+  }
+
   // Gmail
   if (/\b(?:gmail|correo electronico|correos?|emails?|e-mail|mail|bandeja de entrada)\b/i.test(text)) {
-    if (/^(?:por favor[, ]+)?(?:lista|listar|muestra|muestrame|revisa|mira|lee|busca)\b/i.test(text) && /\b(?:correos?|gmail|mensajes|bandeja)\b/i.test(text)) {
+    if (/^(?:por favor[, ]+)?(?:lista|listar|muestra|muestrame|revisa|consulta|mira|lee|busca)\b/i.test(text) && /\b(?:correos?|gmail|mensajes|bandeja)\b/i.test(text)) {
       const limitMatch = text.match(/\b(\d{1,2})\s*(?:correos?|mensajes|ultimos)/);
       const filters: string[] = [];
       if (/\b(?:no leidos?|sin leer|pendientes de leer)\b/.test(text)) filters.push('is:unread');
+      if (/\bimportantes?\b/.test(text)) filters.push('is:important');
       if (/\b(?:destacados?|favoritos?)\b/.test(text)) filters.push('is:starred');
       if (/\b(?:con adjuntos?|con archivos? adjuntos?)\b/.test(text)) filters.push('has:attachment');
       if (/\bbandeja de entrada\b/.test(text)) filters.push('in:inbox');
@@ -608,12 +654,13 @@ export async function callConnector(
     const data = (await response.json().catch(() => ({}))) as ConnectorResult & { error?: string; code?: string; needsConfirmation?: boolean; source?: string };
     const message = data.message ?? (data.ok ? 'Hecho.' : data.error ?? `Error HTTP ${response.status}`);
     return {
-      ok: Boolean(data.ok),
+      ok: response.ok && data.ok === true,
       message,
       data: data.data,
       url: data.url,
       code: data.code,
       needsConfirmation: Boolean(data.needsConfirmation),
+      needs_reauth: Boolean(data.needs_reauth),
       source: data.source,
     };
   } catch (error) {
@@ -675,6 +722,7 @@ export function serverRowsToConfigs(rows: ServerConnectorRow[]): ConnectorConfig
     configs[row.id] = {
       enabled: Boolean(row.enabled),
       configured: row.configured,
+      needs_reauth: row.needs_reauth,
       values: row.values ?? {},
       ...(row.custom ? { custom: row.custom } : {}),
       ...(row.name ? { name: row.name } : {}),
@@ -724,6 +772,7 @@ export async function saveServerConnector(payload: {
   enabled: boolean;
   values: Record<string, string>;
   configured?: boolean;
+  needs_reauth?: boolean;
   custom?: CustomConnectorSpec;
 }): Promise<ConnectorApiResult> {
   try {

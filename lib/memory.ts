@@ -22,6 +22,7 @@ const CATEGORY_KEYWORDS: [MemoryCategory, string[]][] = [
 ];
 
 const MEMORY_PATTERNS: Array<[RegExp, string]> = [
+  [/^(?:prefiero|mi horario es|mi rutina es|mi contacto es|mi proyecto es|recuerda que|mi documento es|tengo pendiente|llámame)\s+([^\n]{2,180})/i, 'preferencias'],
   [/(?:mi nombre es|me llamo)\s+([^\.,;!\?\n]{2,40})/i, 'nombre'],
   [/tengo\s+(\d{1,3})\s+años/i, 'edad'],
   [/(?:vivo en|soy de|nací en)\s+([^\.,;!\?\n]{2,40})/i, 'lugar'],
@@ -64,6 +65,7 @@ function inferType(text: string): MemoryType {
 
 export function detectMemory(text: string, existing: MemoryItem[]): DetectedMemory[] {
   const results: DetectedMemory[] = [];
+  if (text.length > 800 || /https?:|contrase[ñn]a|clave|password|token|api[_ -]?key|secreto|tarjeta|no (?:guardes|recuerdes)|\b\d{12,}\b/i.test(text)) return results;
   const seen = new Set<string>();
 
   for (const [pattern] of MEMORY_PATTERNS) {
@@ -116,14 +118,26 @@ export function createMemoryItem(d: DetectedMemory, source: 'auto' | 'manual' = 
   };
 }
 
-export function buildMemoryContext(memory: MemoryItem[]): string {
-  if (memory.length === 0) return '';
-  const sorted = [...memory].sort((a, b) => {
-    const ord: Record<MemoryImportance, number> = { high: 0, medium: 1, low: 2 };
-    return ord[a.importance] - ord[b.importance];
-  });
-  const lines = sorted.map(m => `- ${m.title}: ${m.content}`);
-  return lines.join('\n');
+export function buildMemoryContext(memory: MemoryItem[], prompt = '', scope: {cloud?: boolean;workspaceId?: string} = {}): string {
+  const tokens = (s: string) => new Set(s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().match(/[a-z0-9]{4,}/g));
+  const words = tokens(prompt);
+  const now = Date.now();
+  const scored = memory.flatMap(m => {
+    if (m.localOnly && scope.cloud !== false) return [];
+    if (m.workspaceId && m.workspaceId !== scope.workspaceId) return [];
+    const age = Math.max(0, (now - m.updatedAt) / 86400000);
+    if (m.type === 'temporal' && age > 7) return [];
+    const hits = [...tokens([m.title, m.content, ...(Array.isArray(m.tags) ? m.tags : [])].join(' '))].filter(w => words.has(w)).length;
+    if (!hits && !m.workspaceId && m.type !== 'preference' && m.importance !== 'high') return [];
+    return [{ m, score: (m.workspaceId ? 6 : 0) + hits * 5 + (m.importance === 'high' ? 2 : 0) + 1 / (1 + age) }];
+  }).sort((a,b) => b.score - a.score);
+  const seen = new Set<string>();
+  return scored.filter(({m}) => {
+    const key = m.content.trim().toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).slice(0, 12).map(({m}) => '- ' + m.title + ': ' + m.content.slice(0, 650)).join('\n').slice(0, 3500);
 }
 
 export function exportMemory(memory: MemoryItem[], format: 'json' | 'txt' | 'md'): string {

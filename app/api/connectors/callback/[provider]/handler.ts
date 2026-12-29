@@ -2,12 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getClientIp } from '@/lib/security';
 import { normalizeConnectorId, resolveConnector } from '@/src/connectors/registry';
 import { buildCallbackUrl, getBaseUrl } from '@/src/connectors/server/base-url';
+import { saveGoogleSession } from '@/src/connectors/server/google';
 import { oauthClient, oauthCookieName, validAuthorization } from '@/src/connectors/server/oauth';
 import {
   getRequestUser,
   getServiceSupabase,
   getUserConnectorRow,
-  decryptStoredConnector,
   isServerStoreConfigured,
   saveUserConnector,
 } from '@/src/connectors/server/supabase-store';
@@ -133,13 +133,6 @@ async function saveOAuthConnector(params: {
   if (!existing.ok) return { ok: false as const, message: existing.message };
   const definition = resolveConnector(connectorId);
   if (!definition) return { ok: false as const, message: `Conector no soportado: ${connectorId}.` };
-  // Google puede omitir el refresh token en una nueva autorización.
-  if (connectorId === 'gmail' && !params.values.refreshToken && existing.data) {
-    const old = decryptStoredConnector(existing.data);
-    if (old.ok && old.data.values.email === params.values.email && old.data.values.refreshToken) {
-      params.values.refreshToken = old.data.values.refreshToken;
-    }
-  }
   const saved = await saveUserConnector({
     oauth: true,
     mode: 'oauth',
@@ -183,9 +176,9 @@ export async function GET(
     if (provider === 'gmail') {
       const result = await exchangeGoogleCode({ code, redirectUri });
       if (!result) throw new Error();
-      values.email = result.email;
-      values.accessToken = result.accessToken;
-      if (result.refreshToken) values.refreshToken = result.refreshToken;
+      const status = await saveGoogleSession(user.id, result.email, result.accessToken, result.refreshToken);
+      return finish(htmlPage({ ok: status === 'ready', title: status === 'ready' ? 'Google conectado' : 'Permisos incompletos',
+        message: status === 'ready' ? 'Ya puedes usar Gmail y Calendar.' : 'Revisa los permisos de Gmail y Calendar en Ajustes.' }));
     } else {
       const result = await exchangeGithubCode({ code, redirectUri });
       if (!result) throw new Error();
@@ -194,7 +187,7 @@ export async function GET(
     const saved = await saveOAuthConnector({ provider, userId: user.id, values });
     if (!saved.ok) throw new Error();
     return finish(htmlPage({
-      ok: true, title: provider === 'gmail' ? 'Gmail conectado' : 'GitHub conectado',
+      ok: true, title: 'GitHub conectado',
       message: 'Guardamos la conexión cifrada en tu cuenta. Ya puedes volver y pedirle una tarea a Yosseling.',
     }));
   } catch {

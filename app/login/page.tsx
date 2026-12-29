@@ -1,10 +1,11 @@
 "use client";
 
 import { FormEvent, Suspense, useState } from 'react';
+import { startGoogleLogin } from '@/lib/supabase/google-login';
 import { safeReturnPath } from '@/lib/return-path';
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Capacitor } from '@capacitor/core';
-import { Browser } from '@capacitor/browser';
 import { createClient } from '@/lib/supabase/client';
 import { syncCurrentUserProfile } from '@/lib/profile-sync';
 import dynamic from 'next/dynamic';
@@ -87,20 +88,7 @@ function LoginForm() {
     setBusy(true);
     setError('');
     try {
-      const native = Capacitor.isNativePlatform();
-      // Para OAuth de conectores usamos redirect nativo que el callback [id]/oauth/start manejará
-      const redirectTo = native ? 'yosseling://auth/callback' : `${window.location.origin}/auth/callback?next=${encodeURIComponent(safeReturnPath(nextPath))}`;
-      const { data, error: authError } = await createClient().auth.signInWithOAuth({
-        provider: 'google',
-        options: {
-          redirectTo,
-          skipBrowserRedirect: native,
-          scopes: 'openid email profile',
-        },
-      });
-      if (authError) throw authError;
-      if (native && data.url) await Browser.open({ url: data.url });
-      else if (data.url) window.location.assign(data.url);
+      await startGoogleLogin(nextPath);
     } catch (authError) {
       setError(authError instanceof Error ? authError.message : 'No se pudo iniciar Google.');
       setBusy(false);
@@ -208,13 +196,16 @@ function LoginForm() {
           <Sparkles size={15} className="text-purple-300" />
           Continuar con Google
         </button>
-        <button
-          type="button"
-          onClick={() => window.location.assign('/')}
-          className="pressable mt-2 w-full rounded-xl py-2 text-sm text-purple-200/75 hover:text-white"
+        <p className="mt-2 text-center text-xs leading-relaxed text-purple-100/70">
+          Google te pedirá acceso a Gmail y Calendar. Podrás leer y analizar correos, enviar mensajes y gestionar eventos.
+          Yosseling pedirá tu confirmación antes de enviar o modificar datos.
+        </p>
+        <Link
+          href="/"
+          className="pressable mt-2 block w-full rounded-xl py-2 text-center text-sm text-purple-200/75 hover:text-white"
         >
           Continuar como invitado
-        </button>
+        </Link>
 
         <details className="group mt-4 border-t border-white/10 pt-4">
           <summary className="flex cursor-pointer list-none items-center justify-between rounded-lg text-sm text-purple-200/85 transition-colors hover:text-white [&::-webkit-details-marker]:hidden">

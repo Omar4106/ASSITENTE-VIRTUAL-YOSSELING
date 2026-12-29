@@ -132,3 +132,53 @@ test('una diapositiva solicitada y preferencias fuera del rol de sistema', async
   assert.match(messages[1].content, /Preferencia de prueba/);
   assert.equal(parsePresentation(result.artifact.content, 'Título').length, 1);
 });
+
+test('las peticiones de seguimiento en español distinguen edición y creación', () => {
+  const { detectArtifactFollowUpIntent: intent } = load('lib/artifacts');
+  for (const prompt of ['Agrégale más texto', 'añade más información', 'Más texto por favor',
+    'Quiero que le agregues más texto', '¿Podrías añadirle una conclusión?', 'Hazla más larga',
+    'Ahora ponle un fondo azul', 'Cambia el color del botón', 'Agrega otra fila']) {
+    assert.equal(intent(prompt), 'previous', prompt);
+  }
+  assert.equal(intent('Agrega otra diapositiva'), 'pptx');
+  assert.equal(intent('Corrige la página web'), 'web');
+  for (const prompt of ['Crea una presentación', 'Haz otra presentación', 'Haz otro documento', '¿Cómo agrego texto?', 'Cambia mi nombre']) {
+    assert.equal(intent(prompt), null, prompt);
+  }
+});
+
+function editor(content, inspect = () => {}) {
+  const route = load('app/api/artifacts/handler', {
+    '@/lib/freellmapi': {
+      getFreeLlmApiConfig: () => ({baseUrl:'https://invalid.example',apiKey:'dummy'}),
+      freeLlmAuthHeaders: () => ({}), getFreeLlmApiModel: () => 'test',
+    },
+  }, {fetch:async (_url,options) => {
+    inspect(JSON.parse(options.body).messages);
+    return Response.json({choices:[{message:{content}}]});
+  }});
+  return body => route.POST(request({editing:true,kind:'pptx',instructions:'Agrega más texto', ...body}));
+}
+
+test('editar diapositivas no vuelve a calcular la cantidad del documento desde cero', async () => {
+  const existingContent = '# Uno\nInicio\n\n# Dos\nDatos';
+  const content = existingContent + '\n\n# Tres\nEjemplos';
+  const result = await editor(content)({existingContent,instructions:'Agrega 1 diapositiva'});
+  assert.equal((await result.json()).artifact.content,content);
+  for (const broken of ['',existingContent,'# Uno\nFalta la otra']) {
+    const rejected = await editor(broken)({existingContent});
+    assert.equal(rejected.status,422);
+    assert.equal((await rejected.json()).artifact,undefined);
+  }
+});
+
+test('los cambios de archivos largos usan la última versión completa y rechazan coincidencias ambiguas', async () => {
+  const existingContent = '# Inicio\n' + 'Línea de prueba\n'.repeat(1200) + 'Última sección';
+  let prompt;
+  const edit = editor(JSON.stringify({changes:[{find:'Última sección',replace:'Final actualizado'}]}), messages => { prompt = messages.at(-1).content; });
+  const response = await edit({kind:'docx',existingContent});
+  assert.ok(prompt.includes(existingContent));
+  assert.equal((await response.json()).artifact.content,existingContent.replace('Última sección','Final actualizado'));
+  const invalid = editor(JSON.stringify({changes:[{find:'prueba',replace:'otro'}]}));
+  assert.equal((await invalid({kind:'docx', existingContent})).status,422);
+});

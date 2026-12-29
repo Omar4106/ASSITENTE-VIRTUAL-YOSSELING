@@ -1,5 +1,6 @@
 'use client';
 
+import { originals, openStudio } from '@/lib/visual-project';
 import { useState, useRef, useCallback, KeyboardEvent, useEffect } from 'react';
 import dynamic from 'next/dynamic';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
@@ -9,7 +10,6 @@ import {
   MoreHorizontal, Bot, Globe
 } from 'lucide-react';
 import { useAppStore } from '@/lib/store';
-import { translate } from '@/lib/i18n';
 import type { AgentRole, ImageGenerationProvider } from '@/types';
 import { AGENT_PROFILES, AGENT_ROLE_IDS, getAgentProfile } from '@/lib/agents';
 import { useVoice } from '@/hooks/useVoice';
@@ -53,7 +53,6 @@ export function InputBar() {
     isListening, isSpeaking, composerDraft, setComposerDraft,
     agentMode, setAgentMode, agentState, setAgentRole, runAgentTask, openWebExplorer,
   } = useAppStore();
-  const language = useAppStore(state => state.settings.language);
   const activeAgent = getAgentProfile(agentState.role);
   const { startListening, stopListening, dictationPhase } = useVoice();
   const dictating = dictationPhase !== 'idle';
@@ -73,13 +72,9 @@ export function InputBar() {
   const [isVisionActive, setIsVisionActive] = useState(false);
   const [voiceStatus, setVoiceStatus] = useState(INITIAL_VOICE_STATUS);
   const [visionStatus, setVisionStatus] = useState(INITIAL_VISION_STATUS);
-  const imageProvider: ImageGenerationProvider = 'auto';
-  const [mediaQuality,setMediaQuality]=useState<'fast'|'balanced'|'detail'|'auto'>('balanced');
-  const [imageAspect,setImageAspect]=useState<'1:1'|'9:16'|'16:9'>('1:1');
-  const [audioDuration,setAudioDuration]=useState<10|20|30>(20);
-  const [audioMood,setAudioMood]=useState<'energetic'|'calm'|'corporate'>('energetic');
-  const [audioEngine,setAudioEngine]=useState<'local-instrumental'|'external'>('local-instrumental');
-  const [allowExternalMedia,setAllowExternalMedia]=useState(false);
+  const [imageProvider, setImageProvider] = useState<ImageGenerationProvider>('auto');
+  const [localRender, setLocalRender] = useState(true);
+  const localMedia = localRender && mediaMode !== 'edit-image';
   const [isMoreOpen, setIsMoreOpen] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -200,7 +195,6 @@ export function InputBar() {
 
   const openMediaDialog = useCallback((mode: typeof mediaMode) => {
     setMediaMode(mode);
-    setAllowExternalMedia(false);
     setOutputMode(mode === 'edit-image' ? 'image' : mode);
     setMediaError('');
     setImagePrompt('');
@@ -235,15 +229,12 @@ export function InputBar() {
     clearPendingFiles();
     await sendMessage(content, files.length > 0 ? files : undefined, {
       mediaMode,
+      localRender: localMedia,
       imageProvider,
-      ...(mediaMode==='image' ? { quality:mediaQuality, aspectRatio:imageAspect } : {}),
-      ...(mediaMode==='video' ? { duration:5, aspectRatio:'16:9' as const } : {}),
-      ...(mediaMode==='audio' ? { audioEngine,duration:audioDuration,mood:audioMood } : {}),
-      ...(allowExternalMedia ? { allowExternalMedia:true } : {}),
       ...(sourceImage && (mediaMode === 'edit-image' || mediaMode === 'video') ? { imageDataUrl: sourceImage } : {}),
-      ...(mediaMode === 'audio' && audioEngine==='external' && audioLyrics.trim() ? { lyrics: audioLyrics.trim() } : {}),
+      ...(!localMedia && mediaMode === 'audio' && audioLyrics.trim() ? { lyrics: audioLyrics.trim() } : {}),
     });
-  }, [imagePrompt, pendingFiles, mediaMode, imageProvider, audioLyrics, isStreaming, clearPendingFiles, sendMessage,mediaQuality,imageAspect,audioDuration,audioMood,audioEngine,allowExternalMedia]);
+  }, [imagePrompt, pendingFiles, mediaMode, localMedia, imageProvider, audioLyrics, isStreaming, clearPendingFiles, sendMessage]);
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -283,9 +274,9 @@ export function InputBar() {
   return (
     <div className="chat-composer mx-auto w-full max-w-[900px] px-3 pb-2 pt-2 sm:px-5 sm:pb-4">
       {isProcessing && (
-        <div className="mb-3 flex items-center gap-2 rounded-lg border border-cyan-400/20 bg-cyan-400/10 px-3 py-2 text-xs text-cyan-200">
+        <div role="status" className="media-arrive mb-3 flex items-center gap-2 rounded-lg border border-cyan-400/20 bg-cyan-400/10 px-3 py-2 text-xs text-cyan-200">
           <span className="h-2 w-2 animate-pulse rounded-full bg-cyan-300" />
-          Extrayendo texto del archivo{processingName ? `: ${processingName}` : '...'}
+          Preparando archivo{processingName ? `: ${processingName}` : '...'}
         </div>
       )}
       {error && (
@@ -305,7 +296,7 @@ export function InputBar() {
             className="flex flex-wrap gap-2 mb-3"
           >
             {pendingFiles.map(file => (
-              <div key={file.id} className="flex items-center gap-2 bg-[#1A1B26] border border-white/10 rounded-lg px-3 py-1.5">
+              <div key={file.id} className="media-arrive flex items-center gap-2 bg-[#1A1B26] border border-white/10 rounded-lg px-3 py-1.5">
                 {file.dataUrl ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={file.dataUrl} alt={file.name} className="w-8 h-8 object-cover rounded" />
@@ -313,7 +304,11 @@ export function InputBar() {
                   <FileText size={14} className="text-purple-400" />
                 )}
                 <span className="text-xs text-white/80 truncate max-w-[100px]">{file.name}</span>
-                <span className="text-[10px] text-[#B3B3B3]">{(file.size / 1024).toFixed(0)}KB</span>
+                <span className="text-[10px] text-[#B3B3B3]">{file.size >= 1048576 ? (file.size / 1048576).toFixed(1) + ' MB' : Math.ceil(file.size / 1024) + ' KB'}
+                  {file.content && file.content.length > 24000 && ' · extracto'}</span>
+                {originals.has(file) && /\.(pdf|jpe?g|png|webp)$/i.test(file.name) && (
+                  <button type="button" className="rounded-md bg-violet-400/20 px-2 py-1 text-xs text-violet-100" onClick={() => openStudio(originals.get(file))}>Editar</button>
+                )}
                 <button type="button" aria-label={`Quitar ${file.name}`} onClick={() => removePendingFile(file.id)} className="icon-btn rounded p-0.5 text-[#B3B3B3] hover:bg-white/10 hover:text-white">
                   <X size={12} />
                 </button>
@@ -354,7 +349,7 @@ export function InputBar() {
             <label className="sr-only" htmlFor="chat-output-mode">Tipo de respuesta</label>
             <select
               id="chat-output-mode"
-              value={outputMode}
+              value={isMediaDialogOpen ? outputMode : 'text'}
               onChange={(event) => handleOutputModeSelect(event.target.value)}
               className="h-9 max-w-[64px] shrink-0 rounded-lg border border-purple-300/15 bg-[#171523] px-1 text-[10px] text-white/80 outline-none focus:border-purple-300/40 sm:max-w-none sm:px-2 sm:text-xs"
             >
@@ -363,7 +358,7 @@ export function InputBar() {
               <option value="audio">Audio</option>
               <option value="video">Video</option>
             </select>
-            <ToolBtn icon={<Paperclip size={15} />} label={translate(language, 'chat.attachFiles')} onClick={() => fileInputRef.current?.click()} />
+            <ToolBtn icon={<Paperclip size={15} />} label="Adjuntar archivos (hasta 50 MB)" onClick={() => fileInputRef.current?.click()} />
             <ToolBtn
               icon={<Mic size={15} className={isListening ? 'text-red-400' : undefined} />}
               label={dictationLabel}
@@ -398,10 +393,10 @@ export function InputBar() {
             <div ref={moreRef} className="relative shrink-0">
               <button
                 type="button"
-                aria-label={translate(language, 'chat.more')}
+                aria-label="Más opciones"
                 aria-haspopup="menu"
                 aria-expanded={isMoreOpen}
-                title={translate(language, 'chat.more')}
+                title="Más opciones"
                 onClick={() => setIsMoreOpen((open) => !open)}
                 className={cn(
                   'icon-btn flex h-9 w-9 items-center justify-center rounded-lg',
@@ -421,7 +416,7 @@ export function InputBar() {
                     style={{ transformOrigin: 'bottom left' }}
                     className="absolute bottom-full left-0 z-30 mb-2 flex w-48 flex-col gap-1 rounded-xl border border-white/10 bg-[#111018] p-1.5 shadow-xl shadow-black/40"
                   >
-                    <ToolMenuBtn icon={<ImageIcon size={15} />} label={translate(language, 'chat.attachImage')} onClick={() => { setIsMoreOpen(false); imageInputRef.current?.click(); }} />
+                    <ToolMenuBtn icon={<ImageIcon size={15} />} label="Adjuntar imagen" onClick={() => { setIsMoreOpen(false); imageInputRef.current?.click(); }} />
                     <ToolMenuBtn icon={<Camera size={15} />} label="Abrir cámara en vivo" onClick={() => { setIsMoreOpen(false); openVision(); }} />
                     <ToolMenuBtn icon={<Globe size={15} />} label="Buscar en internet" onClick={() => { setIsMoreOpen(false); openWebExplorer(); }} />
                     <ToolMenuBtn
@@ -429,7 +424,7 @@ export function InputBar() {
                       label={agentMode ? 'Desactivar Modo Agente' : 'Activar Modo Agente'}
                       onClick={() => { setIsMoreOpen(false); setAgentMode(!agentMode); }}
                     />
-                    <ToolMenuBtn icon={<Printer size={15} />} label={translate(language, 'chat.print')} onClick={() => { setIsMoreOpen(false); handlePrint(); }} />
+                    <ToolMenuBtn icon={<Printer size={15} />} label="Imprimir" onClick={() => { setIsMoreOpen(false); handlePrint(); }} />
                     <ToolMenuBtn
                       icon={expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
                       label={expanded ? 'Contraer editor' : 'Expandir editor'}
@@ -592,8 +587,11 @@ export function InputBar() {
                 </h2>
                 <p className="mt-1 text-xs text-white/50">
                   {mediaMode === 'edit-image' ? 'Conserva el contenido principal de la imagen adjunta.'
-                    : mediaMode === 'audio' ? 'Crea música instrumental original local o utiliza un proveedor externo si lo autorizas.'
-                      : mediaMode === 'video' ? 'FreeLLMAPI solo permite video si el upstream está activo; el adaptador instalado ofrece texto a video, 5 s horizontal.'
+                    : localMedia ? (mediaMode === 'audio' ? 'Ambiente estéreo de 15 s · WAV a 48 kHz'
+                      : mediaMode === 'video' ? 'Paisaje animado de 6 s · 1080p · Sin sonido'
+                        : 'Paisaje ilustrado · PNG de 2560 × 1440')
+                    : mediaMode === 'audio' ? 'Crea una pista de hasta 20 segundos con Fal.ai.'
+                      : mediaMode === 'video' ? 'Crea un clip corto; usa la imagen adjunta como referencia opcional.'
                         : 'Elige velocidad o precisión. La clave se mantiene en el servidor.'}
                 </p>
               </div>
@@ -601,6 +599,29 @@ export function InputBar() {
                 <X size={16} />
               </button>
             </div>
+            {mediaMode !== 'edit-image' && (
+              <div className="space-y-2">
+                <div role="group" aria-label="Lugar de creación" className="grid grid-cols-2 gap-1 rounded-xl bg-black/30 p-1">
+                  {[true, false].map(local => (
+                    <button key={String(local)} type="button" aria-pressed={localRender === local}
+                      onClick={() => setLocalRender(local)}
+                      className={cn('rounded-lg px-2 py-2 text-xs font-medium transition-colors', localRender === local ? 'bg-violet-300/20 text-violet-100' : 'text-white/60')}>
+                      {local ? 'En tu equipo · Gratis' : 'IA en la nube'}
+                    </button>
+                  ))}
+                </div>
+                {localMedia ? (
+                  <div className="media-arrive space-y-2">
+                    <p className="text-xs text-white/65">Sin marca de agua ni subida de archivos. Elige una base y personaliza el ambiente.</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(mediaMode === 'audio' ? ['Olas suaves', 'Lluvia', 'Viento'] : ['Lago al amanecer', 'Mar al atardecer', 'Noche de nieve', 'Montañas con lluvia']).map(preset =>
+                        <button key={preset} type="button" onClick={() => setImagePrompt(preset)}
+                          className="rounded-full border border-cyan-200/20 bg-cyan-200/5 px-2.5 py-1.5 text-xs text-cyan-100">{preset}</button>)}
+                    </div>
+                  </div>
+                ) : <p className="text-xs text-amber-100/80">El proveedor puede aplicar límites o cargos. La descripción y la referencia se envían para generar el archivo.</p>}
+              </div>
+            )}
             <label className="block space-y-1.5 text-xs text-white/65">
               {mediaMode === 'audio' ? 'Describe el audio'
                 : mediaMode === 'video' ? 'Describe el video'
@@ -612,14 +633,14 @@ export function InputBar() {
                 maxLength={mediaMode === 'audio' || mediaMode === 'video' ? 1000 : 4000}
                 rows={3}
                 onChange={(event) => setImagePrompt(event.target.value)}
-                placeholder={mediaMode === 'audio' ? 'Ej.: melodía acústica alegre con voz masculina...'
+                placeholder={localMedia ? (mediaMode === 'audio' ? 'Lluvia suave, viento u olas' : 'Lago, mar o montañas con lluvia o nieve') : mediaMode === 'audio' ? 'Ej.: melodía acústica alegre con voz masculina...'
                   : mediaMode === 'video' ? 'Ej.: una toma cinematográfica de una playa al atardecer...'
                     : mediaMode === 'edit-image' ? 'Ej.: transfórmala en una ilustración anime de líneas nítidas...'
                       : 'Ej.: una ilustración tropical al atardecer, con hojas luminosas y tonos violeta...'}
                 className="w-full resize-y rounded-xl border border-white/10 bg-black/25 px-3 py-2.5 text-sm text-white outline-none placeholder:text-white/30 focus:border-purple-300/40"
               />
             </label>
-            {mediaMode === 'audio' && audioEngine === 'external' && (
+            {!localMedia && mediaMode === 'audio' && (
               <label className="block space-y-1.5 text-xs text-white/65">
                 Letra opcional (si la escribes, el modelo intentará cantarla)
                 <textarea value={audioLyrics} maxLength={3000} rows={2} onChange={(event) => setAudioLyrics(event.target.value)} placeholder="Escribe aquí la letra..." className="w-full resize-y rounded-xl border border-white/10 bg-black/25 px-3 py-2.5 text-sm text-white outline-none placeholder:text-white/30 focus:border-purple-300/40" />
@@ -638,36 +659,24 @@ export function InputBar() {
                 </div>
               </div>
             )}
-            {mediaMode === 'image' && (
+            {!localMedia && mediaMode === 'image' && (
               <fieldset className="grid gap-2 sm:grid-cols-2">
-                <legend className="mb-2 text-xs text-white/65">FreeLLMAPI · calidad y formato</legend>
-                <label className="text-xs text-white/75">Calidad
-                  <select value={mediaQuality} onChange={e=>setMediaQuality(e.target.value as typeof mediaQuality)} className="w-full rounded-lg bg-slate-800 p-2">
-                    <option value="fast">Rápida (FLUX Schnell / Klein 4B)</option><option value="balanced">Equilibrada (Klein 9B)</option><option value="detail">Detalle (FLUX.2 Dev)</option><option value="auto">Automática dentro de FreeLLMAPI</option>
-                  </select>
+                <legend className="mb-2 text-xs text-white/65">Motor de generación</legend>
+                <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-white/10 p-3 text-xs text-white/80 sm:col-span-2">
+                  <input type="radio" name="image-provider" value="auto" checked={imageProvider === 'auto'} onChange={() => setImageProvider('auto')} />
+                  Automático · Proveedores disponibles
                 </label>
-                <label className="text-xs text-white/75">Formato solicitado
-                  <select value={imageAspect} onChange={e=>setImageAspect(e.target.value as typeof imageAspect)} className="w-full rounded-lg bg-slate-800 p-2">
-                    <option value="1:1">Cuadrado 1024×1024</option><option value="9:16">Vertical 576×1024</option><option value="16:9">Horizontal 1024×576</option>
-                  </select>
+                <label className={`cursor-pointer rounded-xl border p-3 transition-colors ${imageProvider === 'fal' ? 'border-cyan-300/30 bg-cyan-300/[0.08]' : 'border-white/10 bg-white/[0.02]'}`}>
+                  <input type="radio" name="image-provider" value="fal" checked={imageProvider === 'fal'} onChange={() => setImageProvider('fal')} className="sr-only" />
+                  <span className="block text-xs font-medium text-cyan-100">Rápida · Fal.ai</span>
+                  <span className="mt-1 block text-[11px] text-white/50">FLUX Schnell para resultados ágiles</span>
+                </label>
+                <label className={`cursor-pointer rounded-xl border p-3 transition-colors ${imageProvider === 'huggingface' ? 'border-purple-300/30 bg-purple-300/[0.08]' : 'border-white/10 bg-white/[0.02]'}`}>
+                  <input type="radio" name="image-provider" value="huggingface" checked={imageProvider === 'huggingface'} onChange={() => setImageProvider('huggingface')} className="sr-only" />
+                  <span className="block text-xs font-medium text-purple-100">Precisa · Hugging Face</span>
+                  <span className="mt-1 block text-[11px] text-white/50">FLUX Dev para más detalle</span>
                 </label>
               </fieldset>
-            )}
-            {mediaMode === 'audio' && (
-              <fieldset className="grid gap-2 sm:grid-cols-2 text-xs text-white/75">
-                <legend className="mb-2">Motor y duración</legend>
-                <select aria-label="Motor" value={audioEngine} onChange={e=>setAudioEngine(e.target.value as typeof audioEngine)} className="w-full rounded-lg bg-slate-800 p-2">
-                  <option value="local-instrumental">Instrumental original local</option><option value="external">Motor creativo externo (20 s)</option>
-                </select>
-                {audioEngine==='local-instrumental' && <>
-                  <select aria-label="Duración" value={audioDuration} onChange={e=>setAudioDuration(Number(e.target.value) as typeof audioDuration)} className="w-full rounded-lg bg-slate-800 p-2"><option value={10}>10 s</option><option value={20}>20 s</option><option value={30}>30 s</option></select>
-                  <select aria-label="Ambiente" value={audioMood} onChange={e=>setAudioMood(e.target.value as typeof audioMood)} className="w-full rounded-lg bg-slate-800 p-2"><option value="energetic">Enérgico</option><option value="calm">Tranquilo</option><option value="corporate">Corporativo</option></select>
-                  <span>No canta letras ni imita canciones; sintetiza una pista original.</span>
-                </>}
-              </fieldset>
-            )}
-            {(mediaMode==='video'||mediaMode==='edit-image'||(mediaMode==='audio'&&audioEngine==='external')) && (
-              <label className="flex items-start gap-2 text-xs text-white/75"><input type="checkbox" checked={allowExternalMedia} onChange={e=>setAllowExternalMedia(e.target.checked)} /> Autorizar este envío a proveedor creativo externo, si está habilitado en el servidor. Puede consumir saldo.</label>
             )}
             {mediaError && <p role="alert" className="text-xs text-red-300">{mediaError}</p>}
             <button

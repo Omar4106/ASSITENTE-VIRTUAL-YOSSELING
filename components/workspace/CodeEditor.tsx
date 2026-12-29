@@ -9,23 +9,25 @@ import { cn } from '@/lib/utils';
 interface CodeEditorProps {
   className?: string;
   inputRef?: React.MutableRefObject<HTMLTextAreaElement | null>;
+  onEdit?: (value: string) => void;
   onSelection?: () => void;
   readOnly?: boolean;
 }
 
 function getLanguage(path: string | undefined, language: string | undefined) {
   const extension = path?.split('.').pop()?.toLowerCase();
-  const extensionLanguages: Record<string, string> = {
-    tsx: 'tsx', jsx: 'jsx', ts: 'typescript', js: 'javascript', mjs: 'javascript',
-    css: 'css', html: 'html', htm: 'html', json: 'json', md: 'markdown',
-    py: 'python', java: 'java', go: 'go', rs: 'rust', c: 'c', cpp: 'cpp',
-    cs: 'csharp', sql: 'sql', sh: 'bash', bash: 'bash', yaml: 'yaml', yml: 'yaml', xml: 'xml',
-  };
-  if (extension && extensionLanguages[extension]) return extensionLanguages[extension];
+  if (extension === 'tsx' || extension === 'jsx') return 'tsx';
+  if (extension === 'ts') return 'typescript';
+  if (extension === 'js') return 'javascript';
+  if (extension === 'css') return 'css';
+  if (extension === 'html') return 'html';
+  if (extension === 'json') return 'json';
+  if (extension === 'md') return 'markdown';
+  if (extension === 'py' || language === 'python') return 'python';
   return language ?? 'typescript';
 }
 
-export function CodeEditor({ className, inputRef, onSelection, readOnly = true }: CodeEditorProps) {
+export function CodeEditor({ className, inputRef, onSelection, onEdit, readOnly = true }: CodeEditorProps) {
   const workspaceFiles = useAppStore((state) => state.workspaceFiles);
   const activeWorkspaceFile = useAppStore((state) => state.activeWorkspaceFile);
   const setWorkspaceFiles = useAppStore((state) => state.setWorkspaceFiles);
@@ -119,7 +121,7 @@ export function CodeEditor({ className, inputRef, onSelection, readOnly = true }
               if (inputRef) inputRef.current = element;
             }}
             value={code}
-            onChange={(event) => setDraft({ id: activeFile.id, base: activeFile.content, value: event.target.value })}
+            onChange={(event) => onEdit ? onEdit(event.target.value) : setDraft({ id: activeFile.id, base: activeFile.content, value: event.target.value })}
             onBlur={() => pendingSave.current?.()}
             onScroll={syncScroll}
             onSelect={onSelection}

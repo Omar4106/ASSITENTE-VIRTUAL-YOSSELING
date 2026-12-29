@@ -5,7 +5,6 @@ import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Sun, Moon, Bell, User, Menu, Wrench, LayoutPanelLeft, Sparkles, Globe } from 'lucide-react';
 import { useAppStore } from '@/lib/store';
-import { translate } from '@/lib/i18n';
 import { ModelSelector } from './ModelSelector';
 import { cn } from '@/lib/utils';
 import { OfflineStatus } from '@/components/offline/OfflineStatus';
@@ -24,7 +23,6 @@ export function Header({ onOpenTools, isToolsOpen, onToggleWorkspace }: HeaderPr
     openWebExplorer, searchEngine, isWebExplorerOpen,
   } = useAppStore();
   const isDark = settings.theme === 'dark';
-  const language = settings.language;
   const [notifOpen, setNotifOpen] = useState(false);
   const [hasUnread, setHasUnread] = useState(true);
   const notifRef = useRef<HTMLDivElement>(null);
@@ -118,7 +116,7 @@ export function Header({ onOpenTools, isToolsOpen, onToggleWorkspace }: HeaderPr
               ? 'border-purple-400/50 bg-purple-500/25 text-white'
               : 'border-purple-500/30 bg-purple-500/10 text-purple-100 hover:bg-purple-500/20'
           )}
-          aria-label={translate(language, isWorkspaceOpen ? 'header.closeWorkspace' : 'header.openWorkspace')}
+          aria-label={isWorkspaceOpen ? 'Ocultar Canvas' : 'Abrir Canvas'}
           aria-pressed={isWorkspaceOpen}
         >
           <LayoutPanelLeft size={15} />
@@ -132,18 +130,13 @@ export function Header({ onOpenTools, isToolsOpen, onToggleWorkspace }: HeaderPr
             'pressable inline-flex items-center gap-1.5 rounded-lg px-2 py-2 text-xs sm:px-3',
             isToolsOpen ? 'bg-white/10 text-white' : 'text-[#B3B3B3] hover:bg-white/5 hover:text-white'
           )}
-          aria-label={translate(language, isToolsOpen ? 'header.backToChat' : 'header.tools')}
+          aria-label={isToolsOpen ? 'Volver al chat' : 'Abrir herramientas'}
           aria-pressed={isToolsOpen}
         >
           <Wrench size={16} />
-          <span className="hidden sm:inline">{translate(language, isToolsOpen ? 'header.backToChat' : 'header.tools')}</span>
+          <span className="hidden sm:inline">{isToolsOpen ? 'Volver al chat' : 'Herramientas'}</span>
         </button>
 
-        <button type="button" onClick={() => updateSettings({ language: language === 'es' ? 'en' : 'es' })}
-          aria-label={translate(language, 'header.language')} title={translate(language, 'header.language')}
-          className="icon-btn rounded-lg px-2 py-1.5 text-xs font-semibold text-white/70 hover:bg-white/10">
-          {language.toUpperCase()}
-        </button>
         <button
           type="button"
           onClick={toggleTheme}

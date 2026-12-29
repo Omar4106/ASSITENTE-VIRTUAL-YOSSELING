@@ -1,4 +1,6 @@
-import { BROWSER_UA_DESKTOP, type ExtractResult, type MediaFormat } from './types';
+import { youtubeId as extractYouTubeId } from '@/lib/social-links';
+export { extractYouTubeId };
+import type { ExtractResult, MediaFormat } from './types';
 
 const YOUTUBE_INNERTUBE_URL =
   'https://www.youtube.com/youtubei/v1/player';
@@ -30,25 +32,9 @@ interface InnerTubeResponse {
   videoDetails?: { title?: string };
 }
 
-export function extractYouTubeId(url: string): string | null {
-  try {
-    const parsed = new URL(url);
-    const host = parsed.hostname.replace(/^www\./i, '').toLowerCase();
-    if (host === 'youtu.be') {
-      const id = parsed.pathname.split('/').filter(Boolean)[0];
-      return id && /^[\w-]{11}$/.test(id) ? id : null;
-    }
-    if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'music.youtube.com' || host.endsWith('.youtube.com')) {
-      const v = parsed.searchParams.get('v');
-      if (v && /^[\w-]{11}$/.test(v)) return v;
-      const match = parsed.pathname.match(/^\/(?:shorts|embed|live|v)\/([\w-]{11})/i);
-      if (match) return match[1];
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
+export class YouTubeAccessRequired extends Error {}
+export class YouTubeTemporaryError extends Error {}
+export class YouTubeUnavailable extends Error {}
 
 function hasUrl(format: InnerTubeFormat): boolean {
   return typeof format.url === 'string' && /^https?:\/\//i.test(format.url);
@@ -88,13 +74,6 @@ function pickBestAudio(adaptive: InnerTubeFormat[]): InnerTubeFormat | null {
   return bestBy(pool, (format) => format.bitrate ?? format.averageBitrate ?? 0);
 }
 
-function pickAdaptiveVideo(adaptive: InnerTubeFormat[]): InnerTubeFormat | null {
-  const videos = adaptive.filter(
-    (format) => hasUrl(format) && /^video\/mp4/i.test(format.mimeType ?? ''),
-  );
-  if (!videos.length) return null;
-  return bestBy(videos, (format) => (format.height ?? 0) * 10_000 + (format.bitrate ?? 0) / 1000);
-}
 
 /**
  * Extrae enlaces directos de YouTube mediante InnerTube con el cliente ANDROID_VR.
@@ -104,8 +83,6 @@ function pickAdaptiveVideo(adaptive: InnerTubeFormat[]): InnerTubeFormat | null 
 export async function tryYouTube(url: string, format: MediaFormat): Promise<ExtractResult | null> {
   const videoId = extractYouTubeId(url);
   if (!videoId) return null;
-  const apiKey = process.env.YOUTUBE_INNERTUBE_API_KEY?.trim();
-  if (!apiKey) return null;
 
   const client = {
     clientName: 'ANDROID_VR',
@@ -121,7 +98,7 @@ export async function tryYouTube(url: string, format: MediaFormat): Promise<Extr
   };
 
   try {
-    const response = await fetch(YOUTUBE_INNERTUBE_URL + '?key=' + encodeURIComponent(apiKey), {
+    const response = await fetch(YOUTUBE_INNERTUBE_URL, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -143,14 +120,17 @@ export async function tryYouTube(url: string, format: MediaFormat): Promise<Extr
 
     if (!response.ok) {
       console.error('[Download] YouTube InnerTube HTTP', response.status);
-      return null;
+      if (response.status >= 500 || response.status === 429) throw new YouTubeTemporaryError('YouTube está temporalmente ocupado.');
+      throw new YouTubeUnavailable('YouTube no pudo entregar el vídeo desde aquí.');
     }
 
     const data = (await response.json()) as InnerTubeResponse;
     const status = data.playabilityStatus?.status;
     if (status && status !== 'OK') {
-      console.error('[Download] YouTube playability:', status, data.playabilityStatus?.reason ?? '');
-      return null;
+      if (status === 'LOGIN_REQUIRED' || status === 'AGE_CHECK_REQUIRED') {
+        throw new YouTubeAccessRequired('YouTube exige iniciar sesión para este vídeo. Ábrelo en YouTube para consultar las opciones de descarga disponibles.');
+      }
+      throw new YouTubeUnavailable('El reproductor de YouTube indica que el vídeo no está disponible desde aquí.');
     }
 
     const formats = data.streamingData?.formats ?? [];
@@ -158,34 +138,22 @@ export async function tryYouTube(url: string, format: MediaFormat): Promise<Extr
 
     if (format === 'mp3') {
       const audio = pickBestAudio(adaptive);
-      const selected = audio ?? pickProgressiveMp4(formats) ?? pickAdaptiveVideo(adaptive);
-      if (!selected?.url) return null;
-      const extension = extensionForMime(selected.mimeType, audio ? 'm4a' : 'mp4');
+      if (!audio?.url) return null;
+      const extension = extensionForMime(audio.mimeType, 'm4a');
       return {
-        directUrl: selected.url,
-        filename: `yosseling_youtube_${videoId}.${extension}`,
-        mimeType: selected.mimeType?.split(';')[0] ?? (extension === 'mp4' ? 'video/mp4' : 'audio/mp4'),
-        extension,
-        ...(audio
-          ? {}
-          : { note: 'No se encontró una pista de audio independiente; se descargará el video MP4 con su audio.' }),
+        directUrl: audio.url, filename: 'yosseling_youtube_' + videoId + '.' + extension,
+        mimeType: audio.mimeType?.split(';')[0] ?? 'audio/mp4', extension,
+        note: 'Audio original en formato ' + extension.toUpperCase() + '.',
       };
     }
-
-    const progressive = pickProgressiveMp4(formats);
-    const selected = progressive ?? pickAdaptiveVideo(adaptive);
-    if (!selected?.url) return null;
-    const extension = extensionForMime(selected.mimeType, 'mp4');
+    const video = pickProgressiveMp4(formats);
+    if (!video?.url) return null;
     return {
-      directUrl: selected.url,
-      filename: `yosseling_youtube_${videoId}.${extension}`,
-      mimeType: selected.mimeType?.split(';')[0] ?? (extension === 'mp4' ? 'video/mp4' : 'video/webm'),
-      extension,
-      ...(progressive
-        ? {}
-        : { note: 'Se descargó la mejor pista de video adaptativa; puede no incluir audio.' }),
+      directUrl: video.url, filename: 'yosseling_youtube_' + videoId + '.mp4',
+      mimeType: 'video/mp4', extension: 'mp4',
     };
   } catch (error) {
+    if (error instanceof YouTubeAccessRequired || error instanceof YouTubeUnavailable || error instanceof YouTubeTemporaryError) throw error;
     console.error('[Download] YouTube InnerTube failed:', error instanceof Error ? error.message : String(error));
     return null;
   }

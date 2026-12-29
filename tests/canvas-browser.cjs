@@ -17,7 +17,7 @@ const path = require('node:path');
       const errors = [];
       page.on('pageerror', e => errors.push(e.message));
       try {
-        await page.goto('http://127.0.0.1:3247');
+        await page.goto('http://127.0.0.1:' + (process.env.YOSSELING_TEST_PORT || '3247'));
         await page.waitForFunction(() => !!navigator.serviceWorker.controller);
         await context.setOffline(true);
         await page.reload();

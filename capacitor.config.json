@@ -4,6 +4,7 @@
   "webDir": "capacitor-web",
   "server": {
     "url": "https://assitente-virtual-yosseling.vercel.app",
+    "errorPath": "index.html",
     "cleartext": false
   }
 }

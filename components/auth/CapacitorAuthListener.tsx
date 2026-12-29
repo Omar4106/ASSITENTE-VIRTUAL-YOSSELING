@@ -23,8 +23,8 @@ export default function CapacitorAuthListener() {
         const code = callbackUrl.searchParams.get('code');
 
         if (code) {
-          const { error } = await createClient().auth.exchangeCodeForSession(code);
-          if (error) throw error;
+          window.location.replace('/auth/callback?code=' + encodeURIComponent(code));
+          return;
         } else {
           const hashParams = new URLSearchParams(callbackUrl.hash.replace(/^#/, ''));
           const accessToken = hashParams.get('access_token');

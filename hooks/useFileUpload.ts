@@ -1,9 +1,11 @@
 'use client';
 
+import { originals } from '@/lib/visual-project';
 import { useCallback, useState } from 'react';
 import { useAppStore } from '@/lib/store';
 import type { AttachedFile } from '@/types';
-import { MAX_FILE_SIZE, MAX_TEXT_LENGTH, isExecutableFile, escapeHtml } from '@/lib/security';
+import { preparePhoto, readPdfText, readSheetText } from '@/lib/attachment-reader';
+import { MAX_FILE_MB, MAX_FILE_SIZE, MAX_TEXT_LENGTH, isExecutableFile, escapeHtml } from '@/lib/security';
 import { MAX_IMAGES_PER_MESSAGE } from '@/lib/ai-config';
 
 const BINARY_EXTENSIONS = new Set(['exe', 'dll', 'bin', 'msi', 'so', 'dylib', 'app']);
@@ -20,7 +22,7 @@ function extensionOf(name: string): string {
   return name.split('.').pop()?.toLowerCase() ?? '';
 }
 
-function readAsDataUrl(file: File): Promise<string> {
+function readAsDataUrl(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
@@ -29,49 +31,27 @@ function readAsDataUrl(file: File): Promise<string> {
   });
 }
 
-function readAsText(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error('No se pudo leer el archivo'));
-    reader.readAsText(file);
-  });
-}
-
-function readAsBuffer(file: File): Promise<ArrayBuffer> {
-  return file.arrayBuffer();
-}
-
-async function extractPdf(file: File): Promise<string> {
-  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
-  const document = await pdfjs.getDocument({ data: await readAsBuffer(file) }).promise;
-  const pages: string[] = [];
-  for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber += 1) {
-    const page = await document.getPage(pageNumber);
-    const text = await page.getTextContent();
-    pages.push((text.items as Array<{ str?: string }>).map(item => item.str ?? '').join(' '));
-  }
-  return pages.map((text, index) => `Página ${index + 1}:\n${text}`).join('\n\n');
-}
-
 async function extractDocx(file: File): Promise<string> {
   const mammoth = await import('mammoth');
-  const result = await mammoth.extractRawText({ arrayBuffer: await readAsBuffer(file) });
+  const result = await mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() });
   return result.value;
 }
 
 async function extractPptx(file: File): Promise<string> {
   const JSZip = (await import('jszip')).default;
-  const zip = await JSZip.loadAsync(await readAsBuffer(file));
+  const zip = await JSZip.loadAsync(await file.arrayBuffer());
   const slideNames = Object.keys(zip.files)
     .filter(name => /^ppt\/slides\/slide\d+\.xml$/i.test(name))
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   const parser = new DOMParser();
   const slides: string[] = [];
+  let length = 0;
   for (const name of slideNames) {
     const xml = parser.parseFromString(await zip.files[name].async('text'), 'application/xml');
     const text = Array.from(xml.getElementsByTagName('a:t')).map(node => node.textContent ?? '').join(' ');
+    length += text.length;
     slides.push(`Diapositiva ${slides.length + 1}:\n${text}`);
+    if (length >= MAX_TEXT_LENGTH) break;
   }
   return slides.join('\n\n');
 }
@@ -100,12 +80,13 @@ function extractBinaryMetadata(buffer: ArrayBuffer, file: File): string {
 }
 
 async function extractContent(file: File, extension: string): Promise<{ content?: string; dataUrl?: string }> {
-  if (file.type.startsWith('image/')) return { dataUrl: await readAsDataUrl(file) };
-  if (extension === 'pdf') return { content: await extractPdf(file) };
+  if (file.type.startsWith('image/')) return { dataUrl: await readAsDataUrl(await preparePhoto(file)) };
+  if (extension === 'pdf') return { content: await readPdfText(file, MAX_TEXT_LENGTH, true) };
+  if (extension === 'xlsx') return { content: await readSheetText(file, MAX_TEXT_LENGTH) };
   if (extension === 'docx') return { content: await extractDocx(file) };
   if (extension === 'pptx') return { content: await extractPptx(file) };
-  if (BINARY_EXTENSIONS.has(extension)) return { content: extractBinaryMetadata(await readAsBuffer(file), file) };
-  if (TEXT_EXTENSIONS.has(extension) || file.type.startsWith('text/')) return { content: await readAsText(file) };
+  if (BINARY_EXTENSIONS.has(extension)) return { content: extractBinaryMetadata(await file.slice(0, 256 * 1024).arrayBuffer(), file) };
+  if (TEXT_EXTENSIONS.has(extension) || file.type.startsWith('text/')) return { content: await file.slice(0, MAX_TEXT_LENGTH * 4).text() };
   return { content: `Archivo ${file.name} recibido. No hay un extractor específico para este formato.` };
 }
 
@@ -117,7 +98,7 @@ export function useFileUpload() {
 
   const processFile = useCallback(async (file: File): Promise<AttachedFile | null> => {
     if (file.size > MAX_FILE_SIZE) {
-      setError(`${file.name} supera el límite de 10 MB. No se pudo adjuntar.`);
+      setError(`${file.name} supera el límite de ${MAX_FILE_MB} MB. No se pudo adjuntar.`);
       return null;
     }
     setProcessingName(file.name);
@@ -130,9 +111,10 @@ export function useFileUpload() {
         content = `[Archivo binario tratado como texto estático — sin ejecución ni compilación]\n${escapeHtml(content)}`;
       }
       const attachedFile: AttachedFile = {
-        id: genId(), name: file.name, type: file.type || extension || 'unknown', size: file.size,
+        id: genId(), name: file.name, type: extracted.dataUrl?.slice(5, extracted.dataUrl.indexOf(';')) || file.type || extension || 'unknown', size: file.size,
         content, dataUrl: extracted.dataUrl,
       };
+      originals.set(attachedFile,file);
       addPendingFile(attachedFile);
       return attachedFile;
     } catch {

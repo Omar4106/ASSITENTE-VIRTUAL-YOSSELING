@@ -29,6 +29,8 @@ export function createDictation(
 ) {
   let stream: MediaStream | undefined;
   let recorder: MediaRecorder | undefined;
+  let meter: AudioContext | undefined;
+  let sample: ReturnType<typeof setInterval> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let done = false;
   const controller = new AbortController();
@@ -37,6 +39,8 @@ export function createDictation(
 
   function release() {
     clearTimeout(timer);
+    clearInterval(sample);
+    if (meter) { void meter.close().catch(() => {}); meter = undefined; }
     stream?.getTracks().forEach(track => track.stop());
     stream = undefined;
   }
@@ -119,6 +123,22 @@ export function createDictation(
       recorder.onerror = () => cancel('Hubo un error de grabación. Vuelve a iniciar el dictado.');
       recorder.onstop = () => void transcribe();
       recorder.start(1000);
+      // Only meter the already-authorized microphone. No additional recording.
+      try {
+        if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          meter = new AudioContext();
+          const analyser = meter.createAnalyser();
+          analyser.fftSize = 256;
+          meter.createMediaStreamSource(stream).connect(analyser);
+          const buffer = new Uint8Array(256);
+          sample = setInterval(() => {
+            if (document.hidden) return;
+            analyser.getByteTimeDomainData(buffer);
+            const peak = buffer.reduce((n,v) => Math.max(n, Math.abs(v - 128)), 0);
+            window.dispatchEvent(new CustomEvent('yosseling:voice-level', { detail: .45 + Math.min(1.5, peak / 28) }));
+          }, 90);
+        }
+      } catch { /* Dictation works without a visual meter. */ }
       timer = setTimeout(stop, 90_000);
       onPhase('recording');
     } catch (error) { cancel(microphoneError(error)); }
