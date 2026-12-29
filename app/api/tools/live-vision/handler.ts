@@ -78,7 +78,9 @@ export async function POST(request: NextRequest) {
       return jsonError('Usa una imagen JPEG, PNG o WebP válida.', 400);
     }
 
-    const providerOrder: Array<Exclude<Provider, 'auto'>> = ['groq', 'openrouter', 'gemini', 'openai'];
+    const hostedFallback = process.env.VERCEL_ENV === 'production' && process.env.YOSSELING_ALLOW_CLOUD_FALLBACK === '1';
+    const hosted = process.env.VERCEL_ENV === 'production' || process.env.VERCEL_ENV === 'preview';
+    const providerOrder: Array<Exclude<Provider, 'auto'>> = (!hosted || hostedFallback) ? ['groq', 'openrouter', 'gemini', 'openai'] : [];
     const deadline = Date.now() + TOTAL_BUDGET_MS;
     let sawConfiguredProvider = false;
 
@@ -106,7 +108,7 @@ export async function POST(request: NextRequest) {
             max_tokens: 700,
           }),
           redirect: 'error',
-          signal: AbortSignal.any([request.signal, AbortSignal.timeout(PROVIDER_TIMEOUT_MS)]),
+          signal: AbortSignal.any([request.signal, AbortSignal.timeout(hostedFallback ? 9_000 : PROVIDER_TIMEOUT_MS)]),
         });
 
         if (response.ok) {
@@ -145,7 +147,7 @@ export async function POST(request: NextRequest) {
           ? `${provider.apiBaseUrl}/models/${model}:generateContent`
           : `${provider.apiBaseUrl}/chat/completions`;
 
-        const timeout = Math.min(PROVIDER_TIMEOUT_MS, Math.max(1000, deadline - Date.now()));
+        const timeout = Math.min(hostedFallback ? 10_000 : PROVIDER_TIMEOUT_MS, Math.max(1000, deadline - Date.now()));
 
         let response: Response;
         if (providerName === 'gemini') {
@@ -193,6 +195,7 @@ export async function POST(request: NextRequest) {
         }
 
         if (!response.ok) {
+          void response.body?.cancel().catch(()=>undefined);
           continue;
         }
 

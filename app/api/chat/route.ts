@@ -1,4 +1,4 @@
-﻿import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { isSimpleConversation, modelOrder } from '@/lib/model-routing';
 import {
   freeLlmAuthHeaders,
@@ -143,8 +143,10 @@ async function callGateway(params: {
   config: FreeLlmApiConfig;
   temperature?: number;
   signal: AbortSignal;
+  timeoutMs?: number;
+  provider?: string;
 }): Promise<GatewayResult> {
-  const { messages, config, temperature, signal } = params;
+  const { messages, config, temperature, signal, provider } = params;
   const controller = new AbortController();
   const onAbort = () => controller.abort();
   if (signal.aborted) controller.abort();
@@ -153,7 +155,7 @@ async function callGateway(params: {
   const headerTimer = setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, GATEWAY_HEADER_TIMEOUT_MS);
+  }, params.timeoutMs ?? GATEWAY_HEADER_TIMEOUT_MS);
 
   try {
     const response = await fetch(`${config.baseUrl}/chat/completions`, {
@@ -185,13 +187,14 @@ async function callGateway(params: {
           : 'La pasarela de IA no pudo atender esta solicitud.',
       };
     }
-    if (!response.body) {
+    if (!response.body || (provider && !response.headers.get('content-type')?.includes('text/event-stream'))) {
+      void response.body?.cancel().catch(() => undefined);
       return { ok: false, status: 502, message: 'La pasarela no devolvió respuesta.' };
     }
     return {
       ok: true,
       response,
-      provider: response.headers.get('x-provider') ?? response.headers.get('x-routed-via') ?? 'freellmapi',
+      provider: provider ?? response.headers.get('x-provider') ?? response.headers.get('x-routed-via') ?? 'freellmapi',
       model: response.headers.get('x-model') ?? config.model,
     };
   } catch (error) {
@@ -422,14 +425,21 @@ export async function POST(req: NextRequest) {
     }
 
     const gatewayConfig = getFreeLlmApiConfig();
-    if (!gatewayConfig) {
+    const hostedFallback = process.env.VERCEL_ENV === 'production' && process.env.YOSSELING_ALLOW_CLOUD_FALLBACK === '1';
+    const cloudTargets = hostedFallback ? (await import('@/lib/cloud-fallback')).cloudChatTargets() : [];
+    if (!gatewayConfig && !cloudTargets.length) {
       return NextResponse.json({ error: 'La pasarela de IA no está disponible.' }, { status: 503 });
     }
     // Respect the server's catalogue. Never forward a client-supplied model ID.
     const lastUserMessage = [...safeMessages].reverse().find(message => message.role === 'user')?.content ?? '';
     const charCount = safeMessages.reduce((n, m) => n + m.content.length, 0);
-    const candidates = modelOrder(lastUserMessage, charCount, gatewayConfig.model, body.autoRoute === true);
-    const config = { ...gatewayConfig, model: candidates[0] };
+    const candidates = gatewayConfig ? modelOrder(lastUserMessage, charCount, gatewayConfig.model, body.autoRoute === true) : [];
+    const targets: Array<{config:FreeLlmApiConfig;provider?:string}> = [
+      ...(gatewayConfig ? (hostedFallback ? candidates.slice(0,1) : candidates).map(model => ({config:{...gatewayConfig,model}})) : []),
+      ...cloudTargets.map(config => ({config,provider:config.provider})),
+    ];
+    let targetIndex = 0;
+    const deadline = Date.now() + 95_000;
 
     const personality = normalizePersonality(body.personality);
     const memoryContext = typeof body.memoryContext === 'string' ? body.memoryContext.slice(0, 50_000) : undefined;
@@ -479,17 +489,23 @@ export async function POST(req: NextRequest) {
 
     for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
       const allowTools = round < MAX_TOOL_ROUNDS;
-      const requestModel = () => callGateway({
-        messages: conversation,
-        config,
-        temperature: typeof temperature === 'number' && Number.isFinite(temperature) ? temperature : undefined,
-        signal: req.signal,
-      });
+      const requestModel = () => {
+        const target=targets[targetIndex];
+        return callGateway({
+          messages: conversation,
+          config:target.config,
+          provider:target.provider,
+          temperature: typeof temperature === 'number' && Number.isFinite(temperature) ? temperature : undefined,
+          signal: req.signal,
+          timeoutMs: hostedFallback ? Math.min(target.provider ? 14_000 : 9_000, Math.max(1000,deadline-Date.now())) : undefined,
+        });
+      };
       let gateway = await requestModel();
-      // Never replay tool actions. Only retry an unstarted completion.
-      while (!gateway.ok && [429, 502, 503, 504].includes(gateway.status) && candidates.length > 1 && !req.signal.aborted) {
-        candidates.shift();
-        config.model = candidates[0];
+      // Never replay a tool action or resume a response after the stream was started.
+      // Only switch a failed, unstarted completion, and keep one provider once tools execute.
+      while (!gateway.ok && [429,502,503,504].includes(gateway.status) && executedTools.length === 0
+        && targetIndex + 1 < targets.length && !req.signal.aborted && Date.now() < deadline) {
+        targetIndex++;
         gateway = await requestModel();
       }
       if (!gateway.ok) {
@@ -503,7 +519,7 @@ export async function POST(req: NextRequest) {
               controller.close();
             },
           });
-          return new Response(stream, { headers: sseHeaders('freellmapi', config.model) });
+          return new Response(stream, { headers: sseHeaders(targets[targetIndex].provider ?? 'freellmapi', targets[targetIndex].config.model) });
         }
         return NextResponse.json({ error: gateway.message }, { status: gateway.status });
       }

@@ -356,7 +356,7 @@ async function synthesizeWithFreeLlmApi(
   if (chunks.length === 0) return null;
 
   const voices = [resolveFreeLlmVoices(language)[0]];
-  const deadline = Date.now() + FREELMAPI_TTS_BUDGET_MS;
+  const deadline = Date.now() + (process.env.VERCEL_ENV === 'production' && process.env.YOSSELING_ALLOW_CLOUD_FALLBACK === '1' ? 13_000 : FREELMAPI_TTS_BUDGET_MS);
   const buffers: Array<Buffer | null> = new Array(chunks.length).fill(null);
   let cursor = 0;
   let failed = false;
@@ -468,8 +468,8 @@ async function synthesizeWithGroq(
   });
 
   if (!response.ok) {
-    const detail = await response.text().catch(() => '');
-    console.error(`[Yosseling TTS] Groq speech failed: HTTP ${response.status}`, detail.slice(0, 240));
+    void response.body?.cancel().catch(()=>undefined);
+    console.error(`[Yosseling TTS] Groq speech failed: HTTP ${response.status}`);
     return null;
   }
 
@@ -477,6 +477,33 @@ async function synthesizeWithGroq(
   if (buffer.length === 0) return null;
 
   return { buffer, contentType: 'audio/wav', provider: 'groq-orpheus' };
+}
+
+async function synthesizeWithOpenAI(text:string, language:'es'|'en', signal:AbortSignal): Promise<SynthesizedAudio|null> {
+  const apiKey=getEnvVar('OPENAI_API_KEY');
+  if(!apiKey || signal.aborted) return null;
+  const response=await fetch('https://api.openai.com/v1/audio/speech',{
+    method:'POST', headers:{Authorization:`Bearer ${apiKey}`,'Content-Type':'application/json'},
+    body:JSON.stringify({model:'gpt-4o-mini-tts',voice:'nova',input:text,response_format:'mp3',
+      instructions:language==='es'?'Habla español latinoamericano con tono femenino, natural y claro.':'Speak in clear natural English.'}),
+    redirect:'error', signal:AbortSignal.any([signal,AbortSignal.timeout(19_000)]),
+  });
+  if(!response.ok || !/audio\/mpeg|audio\/mp3/i.test(response.headers.get('content-type')||'')){
+    void response.body?.cancel().catch(()=>undefined); return null;
+  }
+  const reader=response.body?.getReader(); if(!reader)return null;
+  const parts:Buffer[]=[];let total=0;
+  try {
+    for(;;){
+      const {done,value}=await reader.read();if(done)break;
+      total+=value.byteLength;if(total>4_000_000){void reader.cancel().catch(()=>undefined);return null;}
+      parts.push(Buffer.from(value));
+    }
+  }finally{reader.releaseLock();}
+  if(total<100)return null;
+  const buffer=Buffer.concat(parts);
+  const valid=buffer.subarray(0,3).toString('ascii')==='ID3'||(buffer[0]===0xff&&(buffer[1]&0xe0)===0xe0);
+  return valid?{buffer,contentType:'audio/mpeg',provider:'openai'}:null;
 }
 
 function audioResponse(audio: SynthesizedAudio) {
@@ -525,23 +552,26 @@ export async function POST(req: NextRequest) {
 
     const chosenModel=getEnvVar(language==='es'?'FREELLMAPI_TTS_MODEL_ES':'FREELLMAPI_TTS_MODEL_EN') || (language==='es'?'@cf/deepgram/aura-2-es':'@cf/deepgram/aura-2-en');
     const fullCacheKey = `full:${chosenModel}:${resolveFreeLlmVoices(language).join(",")}:${getEnvVar('YOSSELING_ALLOW_DIRECT_VOICE')??'0'}:${language}:${personality}:${cleanedText}`;
+    const hostedFallback=process.env.VERCEL_ENV === 'production' && process.env.YOSSELING_ALLOW_CLOUD_FALLBACK === '1';
     const cached = cacheGet(fullCacheKey);
-    if (cached) return audioResponse(cached);
+    if (cached && (!hostedFallback || cached.provider === 'freellmapi')) return audioResponse(cached);
 
     // Voz neuronal natural de FreeLLMAPI como proveedor principal; Google TTS y Groq
     // actúan como respaldo para no quedarnos sin voz si la pasarela falla o tarda.
     const providers: Array<{ name: string; run: () => Promise<SynthesizedAudio | null> }> = [
       { name: 'freellmapi', run: () => synthesizeWithFreeLlmApi(cleanedText, language) },
+      ...(hostedFallback ? [{name:'openai',run:()=>synthesizeWithOpenAI(cleanedText,language,req.signal)}] : []),
       ...(getEnvVar('YOSSELING_ALLOW_DIRECT_VOICE')==='1' ? [{ name: 'google-tts', run: () => synthesizeWithGoogleTts(cleanedText, language) },
       { name: 'groq-orpheus', run: () => synthesizeWithGroq(cleanedText, personality) }] : []),
     ];
 
     const failures: string[] = [];
     for (const provider of providers) {
+      if(req.signal.aborted) return NextResponse.json({error:'Solicitud cancelada.'},{status:499});
       try {
         const audio = await provider.run();
         if (audio && audio.buffer.length > 0) {
-          cacheSet(fullCacheKey, audio);
+          if (!hostedFallback || audio.provider === 'freellmapi') cacheSet(fullCacheKey, audio);
           return audioResponse(audio);
         }
         failures.push(`${provider.name}: sin audio`);

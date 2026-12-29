@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useState } from 'react';
-import { Download, FileText, ImageIcon, Music2, Video, Star, Share2, MessageSquare, ChevronRight } from 'lucide-react';
+import { Download, FileText, ImageIcon, Music2, Video, Star, Share2, MessageSquare, ChevronRight, Pin, PinOff, Folder, Eye, EyeOff } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useProjectShortcuts } from '@/hooks/useProjectShortcuts';
+import { isTodayProject } from '@/lib/project-shortcuts';
 import { useAppStore } from '@/lib/store';
 import { listSceneVisuals, subscribeSceneVisual, type SavedSceneVisual } from '@/components/avatar/scene-visual';
 import type { WorkspaceFile } from '@/types';
@@ -10,7 +12,7 @@ import type { WorkspaceFile } from '@/types';
 type CreationType = "document" | "image" | "audio" | "video";
 type Creation = { id:string; name:string; type:CreationType; createdAt:number; url?:string; file?:WorkspaceFile; chatId?:string; detail?:string };
 const FILTERS = [
-  { id:"all", label:"Todos" }, { id:"document", label:"Documentos" }, { id:"image", label:"Imágenes" },
+  { id:"all", label:"Todos" }, { id:"project", label:"Proyectos" }, { id:"document", label:"Documentos" }, { id:"image", label:"Imágenes" },
   { id:"audio", label:"Audios" }, { id:"video", label:"Videos" },
 ] as const;
 function validMediaUrl(url:unknown,type:CreationType): url is string {
@@ -44,6 +46,7 @@ function openMedia(item:Creation){
 }
 
 export function GalleryPanel() {
+  const { prefs: shortcutPrefs, day, change: changeShortcut } = useProjectShortcuts();
   const chats = useAppStore((state) => state.chats);
   const workspaceFiles = useAppStore((state) => state.workspaceFiles);
   const [sceneVisuals,setSceneVisuals] = useState<SavedSceneVisual[]>([]);
@@ -87,7 +90,7 @@ export function GalleryPanel() {
       results.push({id:visual.key,name,type:"image",url:visual.url,createdAt:visual.createdAt,chatId:visual.chatId,detail:visual.prompt.slice(0,100)});
     }
     for(const file of workspaceFiles) {
-      const kind=workspaceKind(file);if(!kind)continue;
+      const kind=workspaceKind(file) || file.language.toUpperCase();
       const source=file.path.split("/").pop()||"Documento";
       const stem=source.replace(/\.[^.]+$/,"");
       const name=file.artifactKind ? stem+"."+kind.toLowerCase():source;
@@ -95,7 +98,7 @@ export function GalleryPanel() {
     }
     return results.sort((a,b)=>b.createdAt-a.createdAt);
   }, [chats,workspaceFiles,sceneVisuals]);
-  const filteredItems=filter==="all"?items:items.filter(item=>item.type===filter);
+  const filteredItems=filter==="all"?items:items.filter(item=>filter==="project"?Boolean(item.file):item.type===filter);
   const openDocument=(file:WorkspaceFile)=>{
     const state=useAppStore.getState();
     const linked=state.chats.find(chat=>chat.workspaceFileId===file.id || chat.id===file.chatId);
@@ -156,7 +159,7 @@ export function GalleryPanel() {
         <div role="group" aria-label="Filtrar creaciones" className="flex shrink-0 flex-wrap gap-1.5 px-3 pb-3">
           {FILTERS.map(({id,label})=>(
             <button type="button" key={id} aria-pressed={filter===id} onClick={()=>setFilter(id)}
-              className={cn("rounded-lg border px-2 py-1.5 text-[10px] font-medium",filter===id?"border-purple-400/35 bg-purple-500/20 text-purple-100":"border-white/10 bg-white/5 text-white/65 hover:bg-white/10")}>{label} <span className="opacity-70">{id==="all"?items.length:items.filter(item=>item.type===id).length}</span></button>
+              className={cn("rounded-lg border px-2 py-1.5 text-[10px] font-medium",filter===id?"border-purple-400/35 bg-purple-500/20 text-purple-100":"border-white/10 bg-white/5 text-white/65 hover:bg-white/10")}>{label} <span className="opacity-70">{id==="all"?items.length:items.filter(item=>id==="project"?Boolean(item.file):item.type===id).length}</span></button>
           ))}
         </div>
         {filteredItems.length === 0 ? (
@@ -176,13 +179,20 @@ export function GalleryPanel() {
                 <video src={item.url} controls preload="none" playsInline aria-label={item.name} className="aspect-[4/3] w-full bg-black/40"/>
               ) : (
                 <div className="flex aspect-[4/3] items-center justify-center bg-gradient-to-br from-purple-500/15 to-cyan-500/10">
-                  {item.type==="audio"?<Music2 size={28} className="text-purple-300"/>:<FileText size={28} className="text-purple-200"/>}
+                  {item.type==="audio"?<Music2 size={28} className="text-purple-300"/>:item.file&&!workspaceKind(item.file)?<Folder size={28} className="text-purple-200"/>:<FileText size={28} className="text-purple-200"/>}
                 </div>
               )}
               {item.type==="audio" && item.url && <audio controls preload="none" src={item.url} aria-label={item.name} className="h-9 w-full shrink-0"/>}
               <div className="flex min-w-0 flex-none flex-col gap-1 p-2">
                 <strong title={item.name} className="truncate text-[11px] font-medium text-white/90">{item.name}</strong>
                 <small title={item.detail} className="truncate text-[10px] text-white/50">{item.detail}</small>
+                {item.file && (()=>{
+                  const file=item.file, pinned=shortcutPrefs.pinned.includes(file.id), hidden=shortcutPrefs.hidden.includes(file.id), today=isTodayProject(file,day);
+                  return <div className="flex flex-wrap gap-1.5" aria-label={`Acceso de ${item.name}`}>
+                    <button type="button" aria-pressed={pinned} aria-label={`${pinned?'Desfijar':'Fijar'} proyecto ${item.name}`} title={pinned?'Desfijar del panel lateral':'Fijar en panel lateral'} onClick={()=>changeShortcut(file.id,pinned?'unpin':'pin')} className={cn('flex items-center gap-1 rounded-md border px-1.5 py-1 text-[10px] hover:bg-purple-500/20',pinned?'border-purple-400/40 text-purple-200':'border-white/10 text-white/60')}>{pinned?<PinOff size={11}/>:<Pin size={11}/>} {pinned?'Fijado':'Fijar'}</button>
+                    {(today||pinned)&&<button type="button" aria-label={`${hidden?'Mostrar':'Ocultar'} acceso a ${item.name}`} title={hidden?'Mostrar acceso de hoy':'Quitar acceso sin eliminar'} onClick={()=>changeShortcut(file.id,hidden?'show':'hide')} className="flex items-center gap-1 rounded-md border border-white/10 px-1.5 py-1 text-[10px] text-white/60 hover:bg-white/10">{hidden?<Eye size={11}/>:<EyeOff size={11}/>} {hidden?'Mostrar':'Ocultar'}</button>}
+                  </div>;
+                })()}
                 <button type="button" onClick={()=>item.file?openDocument(item.file):openMedia(item)}
                   aria-label={(item.file?"Abrir documento ":item.url?.startsWith("https:")?"Abrir archivo ":"Descargar ")+item.name}
                   className="mt-1 flex items-center justify-center gap-1 rounded-lg border border-purple-400/20 bg-purple-500/10 px-2 py-1.5 text-[10px] text-purple-100 hover:bg-purple-500/20">

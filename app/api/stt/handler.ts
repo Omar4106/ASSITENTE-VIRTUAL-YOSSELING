@@ -43,6 +43,7 @@ export async function POST(req: NextRequest) {
     }
 
     // 1) FreeLLMAPI (pasarela unificada) — proveedor principal.
+    const hostedFallback = process.env.VERCEL_ENV === 'production' && process.env.YOSSELING_ALLOW_CLOUD_FALLBACK === '1';
     const freeLlm = getFreeLlmApiConfig();
     if (freeLlm) {
       try {
@@ -56,7 +57,7 @@ export async function POST(req: NextRequest) {
           headers: { Authorization: `Bearer ${freeLlm.apiKey}` },
           body: gatewayForm,
           redirect: 'error',
-          signal: AbortSignal.any([req.signal, AbortSignal.timeout(24_000)]),
+          signal: AbortSignal.any([req.signal, AbortSignal.timeout(hostedFallback ? 12_000 : 24_000)]),
         });
 
         if (response.ok) {
@@ -69,7 +70,7 @@ export async function POST(req: NextRequest) {
 
     // 2) Respaldo directo con Groq si hay GROQ_API_KEY.
     const groqKey = getEnvVar('GROQ_API_KEY');
-    if (groqKey && getEnvVar('YOSSELING_ALLOW_DIRECT_VOICE') === '1' && !req.signal.aborted) {
+    if (groqKey && (hostedFallback || getEnvVar('YOSSELING_ALLOW_DIRECT_VOICE') === '1') && !req.signal.aborted) {
       try {
         const groqFormData = new FormData();
         groqFormData.append('file', audioFile, 'dictation.' + extension);
@@ -81,17 +82,35 @@ export async function POST(req: NextRequest) {
           headers: { Authorization: `Bearer ${groqKey}` },
           body: groqFormData,
           redirect: 'error',
-          signal: AbortSignal.any([req.signal, AbortSignal.timeout(24_000)]),
+          signal: AbortSignal.any([req.signal, AbortSignal.timeout(hostedFallback ? 12_000 : 24_000)]),
         });
 
         if (response.ok) {
           const result = await response.json() as { text?: string };
-          return NextResponse.json({ text: (result.text ?? '').trim(), provider: 'groq' });
+          const text = (result.text ?? '').trim(); if (text) return NextResponse.json({ text, provider: 'groq' });
         }
       } catch { /* Never log provider payloads or user speech. */ }
     }
 
-    if (!freeLlm && !groqKey) {
+    const openAiKey = hostedFallback ? getEnvVar('OPENAI_API_KEY') : undefined;
+    if (openAiKey && !req.signal.aborted) {
+      try {
+        const form = new FormData();
+        form.append('file', audioFile, 'dictation.' + extension);
+        form.append('model', 'whisper-1');
+        form.append('language', 'es');
+        const response = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+          method: 'POST', headers:{Authorization:`Bearer ${openAiKey}`}, body:form,
+          redirect:'error', signal:AbortSignal.any([req.signal, AbortSignal.timeout(16_000)]),
+        });
+        if (response.ok) {
+          const result=await response.json() as {text?:string};
+          const text=result.text?.trim();
+          if(text) return NextResponse.json({text,provider:'openai'});
+        } else void response.body?.cancel().catch(()=>undefined);
+      } catch { /* no provider details or audio in logs */ }
+    }
+    if (!freeLlm && !groqKey && !openAiKey) {
       return NextResponse.json({ error: 'El servicio de transcripción no está disponible.' }, { status: 503 });
     }
     return NextResponse.json({ error: 'No pude transcribir el audio.' }, { status: 502 });

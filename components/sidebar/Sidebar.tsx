@@ -7,6 +7,8 @@ import { Plus, MessageSquare, Star, Pin, Brain, Settings, ChevronRight, Search, 
 import { useAppStore } from '@/lib/store';
 import type { Chat, SidebarView } from '@/types';
 import { cn } from '@/lib/utils';
+import { useProjectShortcuts } from '@/hooks/useProjectShortcuts';
+import { visibleProjectShortcuts } from '@/lib/project-shortcuts';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { createClient } from '@/lib/supabase/client';
 
@@ -164,6 +166,8 @@ export function Sidebar({ mobileMode = false, projects = [], onLoadProject }: { 
     setIsWorkspaceOpen,
   } = useAppStore();
 
+  const { prefs: shortcutPrefs, day, change: changeShortcut } = useProjectShortcuts();
+  const visibleProjects = visibleProjectShortcuts(projects, shortcutPrefs, day);
   const [collapsed, setCollapsed] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -404,31 +408,26 @@ export function Sidebar({ mobileMode = false, projects = [], onLoadProject }: { 
         </TooltipProvider>
       </nav>
 
-      {projects.length > 0 && !collapsed && (
-        <div className="border-t border-white/[0.06] px-3 py-3">
+      {visibleProjects.length > 0 && !collapsed && (
+        <section aria-label="Accesos a proyectos" className="shrink-0 border-t border-white/[0.06] px-3 py-3">
           <div className="mb-2 flex items-center justify-between">
-            <p className="text-[10px] uppercase tracking-[0.2em] text-purple-300/80">Proyectos</p>
-            <span className="text-[9px] text-[#B3B3B3]">{projects.length}</span>
+            <button type="button" onClick={() => handleNavSelect('gallery')} className="text-[10px] uppercase tracking-[0.2em] text-purple-300/80 hover:text-purple-100" title="Ver todos en Galería">Proyectos</button>
+            <span className="text-[9px] text-[#B3B3B3]" title="Hoy y fijados">{visibleProjects.length}</span>
           </div>
-          <div className="space-y-2">
-            {projects.slice(0, 5).map((project) => (
-              <button
-                key={project.id}
-                type="button"
-                onClick={() => onLoadProject?.(project)}
-                className="flex w-full items-center justify-between gap-2 rounded-lg border border-white/5 bg-white/5 px-2 py-1.5 text-left transition-colors hover:border-purple-500/30 hover:bg-purple-500/10"
-              >
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-[11px] text-white">{project.name}</p>
-                  <p className="text-[9px] uppercase tracking-[0.12em] text-[#B3B3B3]">{project.type}</p>
-                </div>
-                <span className="rounded-full border border-purple-400/20 bg-purple-500/10 px-1.5 py-0.5 text-[8px] text-purple-200">
-                  {project.type === 'web' ? 'Web' : 'Doc'}
-                </span>
-              </button>
-            ))}
+          <div className="max-h-44 space-y-1.5 overflow-y-auto pr-0.5">
+            {visibleProjects.map(project => {
+              const pinned=shortcutPrefs.pinned.includes(project.id);
+              return <div key={project.id} className="group flex w-full items-center gap-1 rounded-lg border border-white/5 bg-white/5 px-1.5 py-1 text-left hover:border-purple-500/30 hover:bg-purple-500/10">
+                <button type="button" onClick={() => {onLoadProject?.(project);setSidebarView('chats');if(mobileMode)setSidebarOpen(false);}} className="min-w-0 flex-1 rounded p-1 text-left" aria-label={`Abrir proyecto ${project.name}`}>
+                  <p className="truncate text-[11px] text-white" title={project.path}>{project.name}</p>
+                  <p className="text-[9px] uppercase tracking-[0.12em] text-[#B3B3B3]">{project.type === 'web' ? 'Web' : 'Doc'}</p>
+                </button>
+                <button type="button" title={pinned?'Desfijar proyecto':'Fijar proyecto'} aria-label={`${pinned?'Desfijar':'Fijar'} proyecto ${project.name}`} aria-pressed={pinned} onClick={()=>changeShortcut(project.id,pinned?'unpin':'pin')} className={cn('shrink-0 rounded p-1.5 hover:bg-white/10 focus-visible:ring-1 focus-visible:ring-purple-400',pinned?'text-purple-300':'text-white/50')}><Pin size={13}/></button>
+                <button type="button" title="Quitar acceso; conservar en Galería" aria-label={`Ocultar acceso a ${project.name}`} onClick={()=>changeShortcut(project.id,'hide')} className="shrink-0 rounded p-1.5 text-white/50 hover:bg-white/10 hover:text-white focus-visible:ring-1 focus-visible:ring-purple-400"><X size={13}/></button>
+              </div>;
+            })}
           </div>
-        </div>
+        </section>
       )}
 
       {/* User / Model footer */}

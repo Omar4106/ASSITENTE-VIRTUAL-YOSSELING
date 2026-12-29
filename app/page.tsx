@@ -140,7 +140,7 @@ export default function Home() {
   }, [setIsWorkspaceOpen, setWorkspacePanelTab]);
 
   const projects = useMemo<ProjectArtifact[]>(() =>
-    [...workspaceFiles].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 8).map(file => ({
+    [...workspaceFiles].sort((a, b) => b.updatedAt - a.updatedAt).map(file => ({
       id: file.id,
       name: file.path.split('/').pop() || 'Documento',
       content: file.content,

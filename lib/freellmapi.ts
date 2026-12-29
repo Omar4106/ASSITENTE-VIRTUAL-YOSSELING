@@ -56,15 +56,21 @@ export function getFreeLlmApiMediaModel(): string {
 }
 
 export function getFreeLlmApiConfig(): FreeLlmApiConfig | null {
-  const apiKey = getFreeLlmApiKey();
+  const hosted = process.env.VERCEL === '1' || Boolean(process.env.VERCEL_ENV?.trim()) ||
+    process.env.YOSSELING_REQUIRE_ALLOWLIST === '1';
+  // A separate server-only credential and fixed HTTPS address for the restricted PC bridge.
+  // Never substitute the gateway credential unless both bridge values have been configured.
+  const bridgeUrl = hosted ? getEnvVar('YOSSELING_BRIDGE_BASE_URL')?.trim() : undefined;
+  const bridgeKey = hosted ? getEnvVar('YOSSELING_BRIDGE_KEY')?.trim() : undefined;
+  const bridge = bridgeUrl && bridgeKey ? {baseUrl:normalizeBaseUrl(bridgeUrl),apiKey:bridgeKey} : undefined;
+  const apiKey = bridge?.apiKey || getFreeLlmApiKey();
   if (!apiKey) return null;
-  const baseUrl = getFreeLlmApiBaseUrl();
+  const baseUrl = bridge?.baseUrl || getFreeLlmApiBaseUrl();
   try {
     const url = new URL(baseUrl);
     const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
     if (url.username || url.password || url.search || url.hash) return null;
-    const hosted = process.env.VERCEL === '1' || Boolean(process.env.VERCEL_ENV?.trim()) ||
-      process.env.YOSSELING_REQUIRE_ALLOWLIST === '1';
+
     const host = url.hostname.toLowerCase();
     const privateHost = loopback || /^(?:0\.|10\.|127\.|169\.254\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(host) ||
       /^(?:\[(?:fc|fd|fe[89ab])|localhost\.|.*\.local$)/.test(host);
