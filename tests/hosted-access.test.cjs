@@ -65,3 +65,37 @@ test('proxy permits confirmed-email alternative only via server verified getUser
   assert.equal(await check({...user,email:'other@example.test'}),403);
   assert.equal(await check(null),403);
 });
+
+test('production grants method-scoped access to the public assistant, never arbitrary routes',()=>{
+ const {allowsHostedGuestTool}=load('lib/api-policy.ts');
+ const prod={VERCEL:'1',VERCEL_ENV:'production'};
+ for(const path of ['chat','tts','stt','tools/live-vision','generate-image']) assert(allowsHostedGuestTool('/api/'+path,'POST',prod));
+ for(const path of ['models','search']) assert(allowsHostedGuestTool('/api/'+path,'GET',prod));
+ for(const path of ['connectors','connectors/execute','automations','github/commit','agent','test-env','media-proxy','chat/extra','preview','workspace/collaborate/create','generate-video']) assert.equal(allowsHostedGuestTool('/api/'+path,'POST',prod),false);
+ assert.equal(allowsHostedGuestTool('/api/models','POST',prod),false);
+ assert.equal(allowsHostedGuestTool('/api/chat','POST',{VERCEL:'1',VERCEL_ENV:'preview'}),false);
+ assert.equal(allowsHostedGuestTool('/api/chat','POST',{...prod,YOSSELING_PUBLIC_ASSISTANT:'0'}),false);
+});
+test('public assistant accepts logged-out and ordinary users, blocks private paths and cross-site calls',async()=>{
+ const env={VERCEL:'1',VERCEL_ENV:'production'};
+ const policy=load('lib/api-policy.ts',{}, {process:{env:{NODE_ENV:'production'}}});
+ let actualUser=null,limited=false;
+ const mod=load('proxy.ts',{
+  '@/lib/security':{checkRateLimit:()=>({allowed:!limited,resetAt:Date.now()+60000}),getClientIp:()=> 'test'},
+  'next/server':{NextResponse:{json:(body,o)=>new Response(JSON.stringify(body),{status:o.status,headers:o.headers})}},
+  '@/lib/supabase/middleware':{updateSession:async()=>({response:new Response('next'),user:actualUser})},
+  '@/lib/api-policy':policy
+ },{process:{env}});
+ async function check(path,method='POST',headers={}) {
+  const url='https://public.example.test/api/'+path;
+  return mod.proxy(Object.assign(new Request(url,{method,headers}),{nextUrl:new URL(url)}));
+ }
+ for(const user of [null,{id:'guest',is_anonymous:true},{id:'other-customer',is_anonymous:false}]){
+  actualUser=user;
+  for(const tool of ['chat','stt','tts','tools/live-vision','generate-image']) assert.equal((await check(tool)).status,200);
+  assert.equal((await check('models','GET')).status,200);
+  for(const tool of ['connectors/execute','automations','github/commit','agent']) assert.equal((await check(tool)).status,403);
+ }
+ assert.equal((await check('chat','POST',{origin:'https://unrelated.example'})).status,403);
+ limited=true; assert.equal((await check('chat')).status,429);
+});

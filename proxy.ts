@@ -1,7 +1,7 @@
 import { checkRateLimit, getClientIp } from '@/lib/security';
 import { NextResponse, type NextRequest } from 'next/server';
 import { updateSession } from '@/lib/supabase/middleware';
-import { checkApiRequest, isAllowedUser, isGuestTool, allowsHostedApi, requiresHostedAllowlist } from '@/lib/api-policy';
+import { checkApiRequest, isAllowedUser, isGuestTool, allowsHostedApi, requiresHostedAllowlist, allowsHostedGuestTool } from '@/lib/api-policy';
 
 export async function proxy(request: NextRequest) {
   const api = request.nextUrl.pathname.startsWith('/api/');
@@ -12,16 +12,18 @@ export async function proxy(request: NextRequest) {
   try {
     const { response, user } = await updateSession(request);
     if (api) {
-      if (!allowsHostedApi(user, process.env)) {
-        return NextResponse.json({ error: 'Acceso a la API alojada restringido.' }, { status: 403 });
+      const ownerAuthorized = allowsHostedApi(user, process.env);
+      const hostedGuest = !ownerAuthorized && allowsHostedGuestTool(request.nextUrl.pathname, request.method, process.env);
+      if (!ownerAuthorized && !hostedGuest) {
+        return NextResponse.json({ error: 'Esta herramienta requiere una cuenta autorizada.' }, { status: 403 });
       }
-      if (!user && !isGuestTool(request.nextUrl.pathname)) {
+            if (!user && !isGuestTool(request.nextUrl.pathname)) {
         return NextResponse.json({ error: 'No se pudo verificar el espacio privado del navegador.' }, { status: 401 });
       }
       if (!requiresHostedAllowlist(process.env) && !isAllowedUser(user?.id ?? '', process.env.YOSSELING_ALLOWED_USER_IDS)) {
         return NextResponse.json({ error: 'Esta cuenta no tiene acceso a las herramientas en la nube.' }, { status: 403 });
       }
-      if (!user || user.is_anonymous) {
+      if (hostedGuest || !user || user.is_anonymous) {
         const limit = checkRateLimit('public:' + getClientIp(request), 90, 60_000);
         if (!limit.allowed) {
           return NextResponse.json({ error: 'Espera un minuto para volver a intentarlo.' }, {

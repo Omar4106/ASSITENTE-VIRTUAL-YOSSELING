@@ -39,6 +39,24 @@ export function allowsHostedApi(
   return Boolean(email && Number.isFinite(confirmedAt) && confirmedAt <= Date.now() && emails.includes(email));
 }
 
+
+// Public assistant access is explicit and method-scoped. Account and privileged
+// operations remain under the verified owner policy. No guest account is needed.
+const hostedAssistantMethods: Record<string,string> = {
+  '/api/chat':'POST',
+  '/api/models':'GET',
+  '/api/search':'GET',
+  '/api/stt':'POST',
+  '/api/tts':'POST',
+  '/api/tools/live-vision':'POST',
+  '/api/generate-image':'POST',
+};
+export function allowsHostedGuestTool(pathname:string, method:string, env:Record<string,string|undefined>) {
+  if (!requiresHostedAllowlist(env) || env.YOSSELING_PUBLIC_ASSISTANT === '0') return false;
+  if (env.VERCEL_ENV !== 'production' && env.YOSSELING_PUBLIC_ASSISTANT !== '1') return false;
+  const path=pathname.replace(/\/$/,'');
+  return Object.hasOwn(hostedAssistantMethods,path) && hostedAssistantMethods[path] === method;
+}
 export function checkApiRequest(request: Request, origin: string) {
   const { pathname } = new URL(request.url);
   if (pathname === '/api/test-env' && process.env.NODE_ENV !== 'development') {
