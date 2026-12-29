@@ -1,16 +1,31 @@
 "use client";
 
-import { useEffect, useRef, useCallback } from 'react';
+import { useEffect, useRef, useCallback, useSyncExternalStore } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
 import { useAppStore } from '@/lib/store';
 import { NebulaCanvas } from './NebulaCanvas';
 import { ParticleField } from './ParticleField';
 
+const compatibilityQuery = '(max-width: 900px), (pointer: coarse)';
+function subscribeCompatibility(onChange:()=>void) {
+  const query=window.matchMedia(compatibilityQuery);
+  if(query.addEventListener){
+    query.addEventListener('change',onChange);
+    return ()=>query.removeEventListener('change',onChange);
+  }
+  query.addListener(onChange);
+  return ()=>query.removeListener(onChange);
+}
+const mobileCompatible = ()=>window.matchMedia(compatibilityQuery).matches;
+// Start static on the server: never allocate additional full-screen canvases while hydrating on phones.
+const serverCompatible = ()=>true;
 export function CinematicBackground() {
   const isStreaming = useAppStore((s) => s.isStreaming);
   const isListening = useAppStore((s) => s.isListening);
   const animatedBackground = useAppStore((s) => s.settings.animatedBackground);
   const reduceMotion = useReducedMotion();
+  const compatible = useSyncExternalStore(subscribeCompatibility,mobileCompatible,serverCompatible);
+  const animate = animatedBackground && !reduceMotion && !compatible;
   const light = useAppStore((s) => s.settings.theme === 'light');
 
   const mouseRef = useRef({ x: 0.5, y: 0.5 });
@@ -18,7 +33,7 @@ export function CinematicBackground() {
 
   // Track mouse position normalized 0-1
   useEffect(() => {
-    if (light || !animatedBackground || reduceMotion) return;
+    if (light || !animate) return;
     const handler = (e: MouseEvent) => {
       mouseRef.current = {
         x: e.clientX / window.innerWidth,
@@ -27,13 +42,13 @@ export function CinematicBackground() {
     };
     window.addEventListener('mousemove', handler, { passive: true });
     return () => window.removeEventListener('mousemove', handler);
-  }, [animatedBackground, reduceMotion, light]);
+  }, [animate, light]);
 
   if (light) return null;
 
   return (
-    <div className="fixed inset-0 overflow-hidden" style={{ zIndex: 0, pointerEvents: 'none' }} aria-hidden="true">
-      {animatedBackground && !reduceMotion && (
+    <div className="fixed inset-0 overflow-hidden" style={{ zIndex: 0, pointerEvents: 'none' }} aria-hidden="true" data-background-mode={animate ? "animated" : "compatible"}>
+      {animate && (
         <>
           {/* Layer 1 — Nebula / deep space */}
           <NebulaCanvas isListening={isListening} isStreaming={isStreaming} />
@@ -50,7 +65,7 @@ export function CinematicBackground() {
       {/* Layer 3 — Illustrated jungle portrait (always present; static when animations are off) */}
       <div className="absolute inset-0 overflow-hidden">
         <div
-          className={`absolute inset-0 bg-cover bg-center bg-no-repeat ${animatedBackground && !reduceMotion ? 'bg-drift' : ''}`}
+          className={`absolute inset-0 bg-cover bg-center bg-no-repeat ${animate ? 'bg-drift' : ''}`}
           style={{
             backgroundImage: "url('/yosseling-bg.png')",
             imageRendering: 'auto',
@@ -84,7 +99,7 @@ export function CinematicBackground() {
       />
 
       {/* Listening pulse ring */}
-      {isListening && !reduceMotion && (
+      {isListening && animate && (
         <div className="absolute bottom-[8%] left-1/2 -translate-x-1/2">
           <motion.div
             initial={{ scale: 0.85, opacity: 0 }}
@@ -97,7 +112,7 @@ export function CinematicBackground() {
       )}
 
       {/* Response light pulse */}
-      {isStreaming && !reduceMotion && (
+      {isStreaming && animate && (
         <motion.div
           className="absolute inset-0"
           initial={{ opacity: 0 }}
