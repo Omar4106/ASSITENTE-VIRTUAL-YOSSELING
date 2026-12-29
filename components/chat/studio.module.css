@@ -1,0 +1,73 @@
+/* Estudio en vivo: shared stage, with no camera overlay covering the conversation. */
+.visionDock,.controlsDock {display:none;min-width:0;min-height:0;}
+.layout[data-studio="true"][data-dialogue="true"] {
+  grid-template-columns:minmax(0,1.25fr) minmax(0,.85fr) minmax(0,.85fr);
+  grid-template-rows:minmax(0,1fr) auto;
+  grid-template-areas:'chat avatar camera' 'chat controls controls';
+  gap:9px;
+}
+.layout[data-studio="true"] .visionDock {display:flex;grid-area:camera;flex-direction:column;overflow:hidden;}
+.layout[data-studio="true"] .controlsDock {display:flex;grid-area:controls;}
+.cameraHost {display:flex;flex:1;min-height:0;min-width:0;width:100%;height:100%;}
+.cameraPanel {display:flex;flex:1;min-width:0;min-height:0;flex-direction:column;overflow:hidden;border-radius:22px;border:1px solid #9c9abf45;background:linear-gradient(145deg,#221c32,#10101e);color:#f4eeff;box-shadow:inset 0 0 0 1px #dcc5ff0c;}
+.cameraHeader {display:flex;align-items:center;justify-content:space-between;flex-shrink:0;gap:4px;padding:4px 7px;border-bottom:1px solid #ffffff12;}
+.cameraHeader button {width:30px;height:30px;border-radius:8px;}
+.cameraViewport {position:relative;flex:1;min-height:65px;width:100%;overflow:hidden;background:#070711;border-radius:13px;margin:3px 0;}
+.cameraViewport video {position:absolute;inset:0;width:100%;height:100%;object-fit:contain;}
+.cameraActions {display:flex;flex-shrink:0;gap:5px;padding:4px 6px;}
+.cameraActions button {min-height:29px;flex:1;min-width:0;font-size:10px;padding:3px;border-radius:8px;}
+.cameraAnalysis {display:flex;flex-shrink:0;max-height:78px;overflow:auto;gap:4px;padding:4px 7px;border-top:1px solid #ffffff12;}
+.cameraAnalysis p {font-size:10px;max-height:66px;}
+.cameraNote {padding:4px 7px;font-size:10px;line-height:1.3;color:#bdb4cf;border-top:1px solid #ffffff12;flex-shrink:0;}
+.controlBar {display:flex;flex:1;min-width:0;align-items:center;justify-content:center;gap:6px;padding:7px;border:1px solid #b59ae735;border-radius:15px;background:#181124e8;flex-wrap:wrap;}
+.controlBar button {display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:38px;min-width:38px;padding:6px 10px;border:1px solid #c497ff30;border-radius:11px;background:#2a1d42;color:#f0e7ff;font-size:11px;font-weight:600;}
+.controlBar button[aria-pressed="true"] {background:#7547bf;border-color:#c4a3ff;color:white;}
+.controlBar button:last-of-type {background:#3b202c;border-color:#d1779140;color:#f4b7c6;}
+.controlBar button:disabled {opacity:.45;}
+.controlBar button:focus-visible {outline:2px solid #d8b4fe;outline-offset:2px;}
+.status {display:inline-flex;align-items:center;gap:4px;white-space:nowrap;font-size:10px;color:#c4b6d8;}
+.status span {width:7px;height:7px;flex-shrink:0;border-radius:50%;background:#9a8da9;}
+.status span[data-on="true"] {background:#5ee3a0;box-shadow:0 0 8px #5ee3a050;}
+/* If floating illustrations are present, maintain a readable avatar in the narrower studio column. */
+.layout[data-studio="true"] .avatarDock [data-visual="true"] {display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) clamp(56px,12vh,91px);}
+.layout[data-studio="true"] .avatarDock [aria-label="Imágenes flotantes de la escena"] {display:flex;gap:4px;align-items:center;justify-content:center;position:relative;min-height:0;}
+.layout[data-studio="true"] .avatarDock [aria-label="Imágenes flotantes de la escena"] > div {position:relative;top:auto;right:auto;bottom:auto;left:auto;flex:1;min-width:0;height:87%;width:auto;transform:rotate(-3deg);}
+.layout[data-studio="true"] .avatarDock [aria-label="Imágenes flotantes de la escena"] > div:nth-child(even) {transform:rotate(3deg);}
+.layout[data-studio="true"] .avatarDock [aria-label="Imágenes flotantes de la escena"] > div:is(:hover,:focus-within,[data-enlarged="true"]) {transform:scale(1.12);z-index:5;}
+:global(html.light) .controlBar {background:#fff;border-color:#d8c8ed;}
+:global(html.light) .controlBar button:not([aria-pressed="true"]) {background:#f1eafa;color:#593b80;border-color:#d9c6ec;}
+:global(html.light) .controlBar button:last-of-type {background:#fce9ed;color:#973b57;border-color:#f1c8d2;}
+:global(html.light) .status {color:#62536f;}
+@container (max-width:900px) {
+ .layout[data-studio="true"] .controlBar .status {font-size:9px;}
+ .layout[data-studio="true"] .controlBar button {padding:6px 7px;gap:4px;}
+}
+@container (max-width:740px) {
+ .layout[data-studio="true"][data-dialogue="true"] {
+   grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important;
+   grid-template-rows:clamp(184px,29dvh,260px) auto minmax(0,1fr)!important;
+   grid-template-areas:'avatar camera' 'controls controls' 'chat chat'!important;
+   gap:6px;padding:5px 7px 6px;
+ }
+ .cameraPanel{border-radius:16px;}
+ .cameraHeader{padding:2px 4px;}
+ .cameraHeader button{width:24px;height:25px;border-radius:6px;}
+ .cameraHeader button svg{width:12px;}
+ .cameraHeader span{font-size:10px;}
+ .cameraViewport{min-height:49px;border-radius:10px;}
+ .cameraNote{font-size:9px;padding:3px 5px;}
+ .cameraAnalysis{max-height:43px;padding:3px 5px;}
+ .cameraAnalysis p{max-height:36px;font-size:9px;}
+ .cameraActions{padding:3px 4px;gap:3px;}
+ .cameraActions button{min-height:25px;font-size:9px;}
+ .controlBar{gap:3px;padding:4px;flex-wrap:wrap;}
+ .controlBar button{flex:1;min-width:0;min-height:34px;font-size:10px;padding:5px 3px;gap:3px;}
+ .controlBar button svg{width:14px;}
+ .controlBar .status{display:none;}
+ .layout[data-studio="true"] .avatarDock [data-visual="true"]{grid-template-rows:minmax(0,1fr) 49px;}
+}
+@container (max-width:355px) {
+ .controlBar button{font-size:9px;}
+ .controlBar button svg{width:12px;}
+ .cameraActions button{font-size:8px;}
+}

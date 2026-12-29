@@ -1,6 +1,8 @@
 'use client';
 
 import { useCallback, useRef, useEffect, useState, type Dispatch, type SetStateAction } from 'react';
+import { animateVoice } from '@/components/avatar/voice-motion';
+import { emitSceneCaption } from '@/components/avatar/scene-caption';
 import { useAppStore } from '@/lib/store';
 import { createDictation, type DictationPhase } from './dictation';
 import { toast } from '@/hooks/use-toast';
@@ -36,8 +38,8 @@ function scoreBrowserVoice(voice: SpeechSynthesisVoice, isSpanish: boolean): num
   const name = voice.name;
   const lang = voice.lang.toLowerCase();
   if (isSpanish) {
-    if (/^es-es/i.test(lang)) score += 30;
-    else if (/^es-(mx|us|419)/i.test(lang)) score += 20;
+    if (/^es-(pa|419|mx|co|cr|ve|do|gt|pe|cl|ar|ec|bo|pr|uy|py|sv|hn|ni|us)\b/i.test(lang)) score += 38;
+    else if (/^es-es/i.test(lang)) score += 16;
     else score += 12;
     if (SPANISH_NEURAL_PREFERENCE.test(name)) score += 18;
   } else {
@@ -79,7 +81,7 @@ function selectBrowserVoice(
   const languageVoices = voices.filter((voice) =>
     isSpanish ? /^es(?:-|$)/i.test(voice.lang) : /^en(?:-|$)/i.test(voice.lang),
   );
-  const candidateVoices = languageVoices.length > 0 ? languageVoices : voices;
+  const candidateVoices = languageVoices;
   if (candidateVoices.length === 0) return undefined;
 
   const preferred = preferredName
@@ -116,7 +118,8 @@ function speakWithBrowserTTS(
   synthesis.cancel();
   const utter = new SpeechSynthesisUtterance(text.slice(0, 3000));
   onUtteranceCreated(utter);
-  const language = voiceSettings?.language === 'en' ? 'en-US' : 'es-ES';
+  const language = voiceSettings?.language === 'en' ? 'en-US' : 'es-419';
+  const captionChatId = useAppStore.getState().activeChatId ?? null;
   utter.lang = language;
 
   const applyVoice = (availableVoices: SpeechSynthesisVoice[]) => {
@@ -129,6 +132,7 @@ function speakWithBrowserTTS(
       utter.voice = selectedVoice;
       utter.lang = selectedVoice.lang;
     }
+    return Boolean(selectedVoice);
   };
 
   const rate = Math.max(0.85, Math.min(1.15, voiceSettings?.rate ?? 1.02));
@@ -164,6 +168,8 @@ function speakWithBrowserTTS(
     clearWatchdog();
     onUtteranceCreated(null);
     if (isCurrent()) {
+      emitSceneCaption(captionChatId, '');
+      window.dispatchEvent(new CustomEvent('yosseling:mouth', { detail: -1 }));
       // Clear the "speaking" flags synchronously so the UI never stays stuck on
       // "Yosseling está respondiendo en voz alta…" even if `onend` never fired.
       setIsSpeaking(false);
@@ -218,6 +224,8 @@ function speakWithBrowserTTS(
 
   utter.onstart = () => {
     if (!isCurrent()) return;
+    window.dispatchEvent(new CustomEvent('yosseling:mouth', { detail: .66 }));
+    emitSceneCaption(captionChatId, utter.text);
     started = true;
     startedAt = Date.now();
     elapsedBeforePause = 0;
@@ -248,7 +256,9 @@ function speakWithBrowserTTS(
   };
   utter.onboundary = (e) => {
     window.dispatchEvent(new CustomEvent('yosseling:voice-level', { detail: 0.65 + (e.charIndex % 12) / 10 }));
-    if (isCurrent() && e.name === 'word') {
+    if (isCurrent() && (e.name === 'word' || !e.name)) {
+      emitSceneCaption(captionChatId, utter.text, e.charIndex);
+      window.dispatchEvent(new CustomEvent('yosseling:mouth', { detail: .36 + (e.charIndex % 5) * .1 }));
       const pct = text.length > 0 ? Math.min(100, Math.round((e.charIndex / text.length) * 100)) : 0;
       setVoiceState((state) => ({
         ...state,
@@ -261,6 +271,7 @@ function speakWithBrowserTTS(
   };
   utter.onpause = () => {
     if (!isCurrent()) return;
+    window.dispatchEvent(new CustomEvent('yosseling:mouth', { detail: -1 }));
     elapsedBeforePause += startedAt ? (Date.now() - startedAt) / 1000 : 0;
     startedAt = 0;
     stopTimer();
@@ -268,6 +279,7 @@ function speakWithBrowserTTS(
   };
   utter.onresume = () => {
     if (!isCurrent()) return;
+    window.dispatchEvent(new CustomEvent('yosseling:mouth', { detail: .66 }));
     startedAt = Date.now();
     stopTimer();
     timer = setInterval(() => {
@@ -296,8 +308,7 @@ function speakWithBrowserTTS(
   // Chrome suele devolver [] en la primera llamada y poblar las voces de forma asíncrona.
   // Si aún no hay voces, escuchamos `voiceschanged` un instante antes de hablar para no perder la voz femenina.
   const availableVoices = voices.length ? voices : synthesis.getVoices();
-  if (availableVoices.length > 0) {
-    applyVoice(availableVoices);
+  if (applyVoice(availableVoices)) {
     synthesis.speak(utter);
     armWatchdog();
     return;
@@ -309,7 +320,11 @@ function speakWithBrowserTTS(
     startedSpeaking = true;
     synthesis.removeEventListener('voiceschanged', onVoicesChanged);
     clearTimeout(voiceWait);
-    applyVoice(voices.length ? voices : synthesis.getVoices());
+    if (!applyVoice(synthesis.getVoices())) {
+      toast({title: language.startsWith('es') ? 'No hay una voz en español disponible' : 'No hay una voz en inglés disponible'});
+      finalize();
+      return;
+    }
     try {
       synthesis.speak(utter);
     } catch {
@@ -319,11 +334,11 @@ function speakWithBrowserTTS(
     armWatchdog();
   };
   const onVoicesChanged = () => {
-    if ((voices.length ? voices : synthesis.getVoices()).length > 0) begin();
+    if (selectBrowserVoice(synthesis.getVoices(), voiceSettings?.language ?? 'es', voiceSettings?.voiceName ?? '')) begin();
   };
-  const voiceWait = setTimeout(begin, 400);
+  const voiceWait = setTimeout(begin, 800);
   synthesis.addEventListener?.('voiceschanged', onVoicesChanged);
-  if ((voices.length ? voices : synthesis.getVoices()).length > 0) begin();
+  if (selectBrowserVoice(synthesis.getVoices(), voiceSettings?.language ?? 'es', voiceSettings?.voiceName ?? '')) begin();
 }
 
 /** Normalize for echo / similarity checks (lowercase, no punctuation). */
@@ -440,6 +455,7 @@ export function useVoice() {
   }, [setMicEnabled]);
 
   const resetState = useCallback(() => {
+    emitSceneCaption(useAppStore.getState().activeChatId ?? null, '');
     setIsSpeaking(false);
     enableMicrophone();
     setVoiceState({ isSpeaking: false, isPaused: false, currentWord: '', progress: 0, duration: 0, currentTime: 0 });
@@ -471,8 +487,11 @@ export function useVoice() {
     const selectedText = selection?.toString().trim();
     const rawText = selectedText && selectedText.length > 3 && text.includes(selectedText) ? selectedText : text;
     const textToRead = sanitizeForSpeech(rawText);
+    const captionChatId = useAppStore.getState().activeChatId ?? null;
+    emitSceneCaption(captionChatId, '');
 
     if (!textToRead || textToRead.trim().length === 0) return;
+    window.dispatchEvent(new CustomEvent('yosseling:mouth', { detail: -1 }));
     const requestId = ++speechRequestRef.current;
     const isCurrentRequest = () => speechRequestRef.current === requestId;
     ttsRequest.current?.abort();
@@ -565,6 +584,7 @@ export function useVoice() {
       activeAudioUrlRef.current = audioUrl;
 
       const audio = new Audio(audioUrl);
+      animateVoice(audio, audioBlob);
       audio.preload = 'auto';
       audio.muted = isMutedRef.current;
       audioRef.current = audio;
@@ -573,6 +593,8 @@ export function useVoice() {
       let wordIdx = 0;
 
       audio.ontimeupdate = () => {
+        if (!isCurrentRequest()) return;
+        if (!audio.paused && !audio.ended && Number.isFinite(audio.duration) && audio.duration>0) emitSceneCaption(captionChatId, textToRead.slice(0,3000), Math.floor(audio.currentTime/audio.duration*Math.min(3000,textToRead.length)));
         window.dispatchEvent(new CustomEvent('yosseling:voice-level', { detail: audio.paused ? .6 : 1.1 + .7 * Math.sin(audio.currentTime * 12) }));
         const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
         const cur = audio.currentTime;
@@ -605,11 +627,13 @@ export function useVoice() {
 
       audio.onplay = () => {
         if (!isCurrentRequest()) return;
+        emitSceneCaption(captionChatId, textToRead.slice(0,3000), Math.floor((audio.currentTime/(audio.duration||1))*Math.min(3000,textToRead.length)));
         setVoiceState(s => ({ ...s, isSpeaking: true, isPaused: false }));
       };
 
       audio.onpause = () => {
         if (!isCurrentRequest() || audio.ended) return;
+        emitSceneCaption(captionChatId,'');
         setVoiceState(s => ({ ...s, isPaused: true }));
       };
 
@@ -660,6 +684,7 @@ export function useVoice() {
   }, [setIsSpeaking, scheduleSpeakingEnd, setMicEnabled, voiceSettings, releaseServerAudio]);
 
   const stopSpeaking = useCallback(() => {
+    window.dispatchEvent(new CustomEvent('yosseling:mouth', { detail: -1 }));
     speechRequestRef.current += 1;
     ttsRequest.current?.abort();
     activeUtteranceRef.current = null;
@@ -802,6 +827,7 @@ export function useVoice() {
     await session.start();
   }, [setIsListening]);
 
+  const cancelListening = useCallback(() => dictation.current?.cancel(), []);
   const stopListening = useCallback(() => {
     if (dictationPhase === 'recording') dictation.current?.stop();
     else dictation.current?.cancel();
@@ -820,7 +846,7 @@ export function useVoice() {
 
   return {
     speak, stopSpeaking, pauseSpeaking, resumeSpeaking, seek, skipBy,
-    startListening, stopListening, dictationPhase, getAvailableVoices, toggleMute, isMuted,
+    startListening, stopListening, cancelListening, dictationPhase, getAvailableVoices, toggleMute, isMuted,
     enableMicrophone,
     getSpokenText,
     voiceState,

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
-import { Plus, MessageSquare, Star, Pin, Share2, Brain, FileText, Image as ImageIcon, Printer, Settings, Keyboard, CircleHelp as HelpCircle, ChevronRight, Search, MoveHorizontal as MoreHorizontal, CreditCard as Edit2, Trash2, PinOff, Heart, X, User, Zap, Clock, Grid2X2, LogOut } from 'lucide-react';
+import { Plus, MessageSquare, Star, Pin, Brain, Settings, ChevronRight, Search, MoveHorizontal as MoreHorizontal, CreditCard as Edit2, Trash2, PinOff, Heart, X, User, Zap, Clock, Grid2X2, LogOut } from 'lucide-react';
 import { useAppStore } from '@/lib/store';
 import type { Chat, SidebarView } from '@/types';
 import { cn } from '@/lib/utils';
@@ -12,17 +12,10 @@ import { createClient } from '@/lib/supabase/client';
 
 const NAV_ITEMS: { id: SidebarView; icon: React.ReactNode; label: string }[] = [
   { id: 'chats', icon: <MessageSquare size={16} />, label: 'Chats' },
-  { id: 'favorites', icon: <Star size={16} />, label: 'Favoritos' },
   { id: 'pinned', icon: <Pin size={16} />, label: 'Chats fijados' },
-  { id: 'shared', icon: <Share2 size={16} />, label: 'Compartidos' },
   { id: 'memory', icon: <Brain size={16} />, label: 'Memoria' },
-  { id: 'documents', icon: <FileText size={16} />, label: 'Documentos' },
-  { id: 'images', icon: <ImageIcon size={16} />, label: 'Imágenes' },
   { id: 'gallery', icon: <Grid2X2 size={16} />, label: 'Galería / Mis Creaciones' },
-  { id: 'printers', icon: <Printer size={16} />, label: 'Impresoras' },
   { id: 'settings', icon: <Settings size={16} />, label: 'Configuración' },
-  { id: 'shortcuts', icon: <Keyboard size={16} />, label: 'Atajos de teclado' },
-  { id: 'help', icon: <HelpCircle size={16} />, label: 'Ayuda' },
 ];
 
 function ChatItem({ chat, isActive, mobileMode = false }: { chat: Chat; isActive: boolean; mobileMode?: boolean }) {
@@ -61,6 +54,7 @@ function ChatItem({ chat, isActive, mobileMode = false }: { chat: Chat; isActive
       onClick={() => {
         if (!isRenaming) {
           setActiveChat(chat.id);
+          window.dispatchEvent(new Event("yosseling:show-chat"));
           if (mobileMode) setSidebarOpen(false);
         }
       }}
@@ -203,10 +197,11 @@ export function Sidebar({ mobileMode = false, projects = [], onLoadProject }: { 
     }
   };
 
-  const PANEL_VIEWS = ['memory', 'settings', 'help', 'shortcuts', 'gallery'];
+  const PANEL_VIEWS = ['memory', 'settings', 'gallery'];
 
   const handleNavSelect = (id: SidebarView) => {
     setSidebarView(id);
+    if (id === "chats" || id === "pinned") window.dispatchEvent(new Event("yosseling:show-chat"));
     // On mobile: close sidebar for non-panel views (chats, favorites, etc.)
     // Keep open for panel views so the overlay panel can render
     if (mobileMode && !PANEL_VIEWS.includes(id)) {
@@ -226,7 +221,10 @@ export function Sidebar({ mobileMode = false, projects = [], onLoadProject }: { 
 
   const handleNewChat = () => {
     setIsWorkspaceOpen(false);
+    setSidebarView("chats");
+    window.dispatchEvent(new Event("yosseling:show-chat"));
     createNewChat();
+    if (mobileMode) setSidebarOpen(false);
   };
 
   return (
@@ -333,7 +331,7 @@ export function Sidebar({ mobileMode = false, projects = [], onLoadProject }: { 
       {/* Nav */}
       <nav className="flex-1 overflow-y-auto px-2 space-y-0.5 pb-2">
         <TooltipProvider>
-          {NAV_ITEMS.slice(0, 4).map(item => (
+          {NAV_ITEMS.slice(0, 2).map(item => (
             <Tooltip key={item.id}>
               <TooltipTrigger asChild>
                 <button
@@ -381,7 +379,7 @@ export function Sidebar({ mobileMode = false, projects = [], onLoadProject }: { 
         <div className="h-px bg-white/[0.06] my-2" />
 
         <TooltipProvider>
-          {NAV_ITEMS.slice(4).map(item => (
+          {NAV_ITEMS.slice(2).map(item => (
             <Tooltip key={item.id}>
               <TooltipTrigger asChild>
                 <button

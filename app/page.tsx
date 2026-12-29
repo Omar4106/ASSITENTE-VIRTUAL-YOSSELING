@@ -12,7 +12,6 @@ import { MobileNav } from '@/components/mobile/MobileNav';
 import { TaskCenter } from '@/components/agent/TaskCenter';
 import { MemoryPanel } from '@/components/panels/MemoryPanel';
 import { SettingsPanel } from '@/components/panels/SettingsPanel';
-import { HelpPanel } from '@/components/panels/HelpPanel';
 import { GalleryPanel } from '@/components/panels/GalleryPanel';
 import { CinematicBackground } from '@/components/background/CinematicBackground';
 import { ClientOnly } from '@/components/ui/ClientOnly';
@@ -32,7 +31,6 @@ function PanelContent() {
 
   if (sidebarView === 'memory') return <MemoryPanel />;
   if (sidebarView === 'settings') return <SettingsPanel />;
-  if (sidebarView === 'help') return <HelpPanel />;
   if (sidebarView === 'gallery') return <GalleryPanel />;
   return null;
 }
@@ -109,10 +107,12 @@ export default function Home() {
 
   const handleNewChat = useCallback(() => {
     setIsWorkspaceOpen(false);
+    setIsToolsOpen(false);
     createNewChat();
   }, [createNewChat, setIsWorkspaceOpen]);
 
   const handleToggleWorkspace = useCallback(() => {
+    setIsToolsOpen(false);
     setIsWorkspaceOpen(!isWorkspaceOpen);
     if (isWorkspaceOpen) {
       setChatCollapsed(false);
@@ -132,6 +132,7 @@ export default function Home() {
         ? project.language
         : 'markdown',
     };
+    setIsToolsOpen(false);
     setCurrentArtifact(selectedProject);
     useAppStore.getState().setActiveWorkspaceFile(selectedProject.id);
     setWorkspacePanelTab('preview');
@@ -182,6 +183,7 @@ export default function Home() {
     const root = document.documentElement;
     root.classList.toggle('dark', settings.theme === 'dark');
     root.classList.toggle('light', settings.theme === 'light');
+    root.style.colorScheme = settings.theme;
     root.lang = settings.language;
 
     const fontSizes: Record<string, string> = { small: '14px', medium: '16px', large: '18px' };
@@ -201,11 +203,17 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
+    const showChat = () => setIsToolsOpen(false);
+    window.addEventListener('yosseling:show-chat', showChat);
+    return () => window.removeEventListener('yosseling:show-chat', showChat);
+  }, []);
+
+  useEffect(() => {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [handleKeyDown]);
 
-  const isPanelView = ['memory', 'settings', 'help', 'shortcuts', 'gallery'].includes(sidebarView);
+  const isPanelView = ['memory', 'settings', 'gallery'].includes(sidebarView);
   const shouldShowWorkspace = isWorkspaceOpen;
 
   return (
@@ -236,7 +244,7 @@ export default function Home() {
               <div
                 className="h-full"
                 style={{
-                  background: 'rgba(8,6,18,0.97)',
+                  background: 'var(--shell-sidebar)',
                   backdropFilter: 'blur(24px)',
                   WebkitBackdropFilter: 'blur(24px)',
                   borderRight: '1px solid rgba(124,58,237,0.12)',
@@ -293,7 +301,7 @@ export default function Home() {
                 transition={{ type: 'spring', stiffness: 300, damping: 30 }}
                 className="md:hidden fixed left-0 top-0 bottom-0 z-50 w-[280px] overflow-hidden flex flex-col"
                 style={{
-                  background: 'rgba(8,6,18,0.98)',
+                  background: 'var(--shell-sidebar)',
                   backdropFilter: 'blur(24px)',
                   WebkitBackdropFilter: 'blur(24px)',
                   borderRight: '1px solid rgba(124,58,237,0.15)',
@@ -357,7 +365,7 @@ export default function Home() {
         <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
           <div
             style={{
-              background: 'rgba(8,6,18,0.72)',
+              background: 'var(--shell-header)',
               backdropFilter: 'blur(20px)',
               WebkitBackdropFilter: 'blur(20px)',
               borderBottom: '1px solid rgba(124,58,237,0.1)',
@@ -372,7 +380,7 @@ export default function Home() {
             )}
           </div>
 
-          <div className="flex flex-1 min-h-0 overflow-hidden">
+          <div data-chat-view className={`flex-1 min-h-0 overflow-hidden ${isToolsOpen ? "hidden" : "flex"}`}>
             {/* Chat Area */}
             {!(shouldShowWorkspace && chatCollapsed) && (
               <div
@@ -383,13 +391,13 @@ export default function Home() {
                 <div
                   className="absolute inset-0"
                   style={{
-                    background: 'rgba(6,4,16,0.55)',
+                    background: 'var(--shell-chat)',
                     backdropFilter: 'blur(8px)',
                     WebkitBackdropFilter: 'blur(8px)',
                   }}
                 />
                 <div className="relative h-full">
-                  <ChatArea />
+                  <ChatArea active={!isToolsOpen} />
                 </div>
               </div>
             )}
@@ -423,7 +431,7 @@ export default function Home() {
           </div>
 
           {hasOpenedTools && (
-            <div className={`flex-1 min-h-0 overflow-hidden ${isToolsOpen ? 'flex' : 'hidden'}`}>
+            <div data-tools-view className={`flex-1 w-full min-w-0 min-h-0 overflow-hidden ${isToolsOpen ? 'flex' : 'hidden'}`}>
               <AdvancedTools
                 isActive={isToolsOpen}
                 setConversationSection={setConversationSection}

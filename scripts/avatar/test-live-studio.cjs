@@ -1,0 +1,96 @@
+const assert=require('node:assert/strict');
+const {chromium}=require('playwright');const path=require('node:path');
+const base='http://127.0.0.1:'+(process.env.YOSSELING_TEST_PORT||'3247');
+const shots=process.env.YOSSELING_STUDIO_SHOTS;
+(async()=>{
+ const browser=await chromium.launch({headless:true,chromiumSandbox:true,args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--enable-unsafe-swiftshader','--use-angle=swiftshader']});
+ try{
+ for(const [width,height] of [[1366,728],[390,844]].filter(([w])=>!process.env.YOSSELING_UI_WIDTH||w===Number(process.env.YOSSELING_UI_WIDTH))){
+  const ctx=await browser.newContext({viewport:{width,height},hasTouch:width<600,locale:'es-PA',serviceWorkers:'block',reducedMotion:'reduce',permissions:['camera','microphone']});
+  await ctx.route('**/*',r=>new URL(r.request().url()).hostname==='127.0.0.1'?r.continue():r.abort());
+  const p=await ctx.newPage();p.setDefaultTimeout(45000);
+  const errors=[];p.on('pageerror',e=>errors.push(e.message));let analyses=0,tts=0;
+  await p.addInitScript(()=>{
+   window.camRequests=0;window.cameraStreams=[];window.voiceStarts=0;
+   const actual=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+   navigator.mediaDevices.getUserMedia=async constraints=>{const stream=await actual(constraints);if(constraints.video){window.camRequests++;window.cameraStreams.push(stream);}return stream;};
+   window.SpeechRecognition=class{start(){window.voiceStarts++;this.onstart?.();}stop(){this.onend?.();}abort(){this.onend?.();}};
+  });
+  await p.route('**/api/tools/live-vision',r=>{
+   analyses++;const data=r.request().postDataJSON();assert(data.image.startsWith('data:image/jpeg;base64,'));return r.fulfill({contentType:'application/json',body:JSON.stringify({analysis:'Analisis simulado de camara '+analyses+'.'})});
+  });
+  await p.route('**/api/tts',r=>{tts++;const n=8000,b=Buffer.alloc(44+n*2);b.write('RIFF');b.writeUInt32LE(36+n*2,4);b.write('WAVEfmt ',8);b.writeUInt32LE(16,16);b.writeUInt16LE(1,20);b.writeUInt16LE(1,22);b.writeUInt32LE(16000,24);b.writeUInt32LE(32000,28);b.writeUInt16LE(2,32);b.writeUInt16LE(16,34);b.write('data',36);b.writeUInt32LE(n*2,40);return r.fulfill({contentType:'audio/wav',body:b});});
+  await p.goto(base,{waitUntil:'domcontentloaded'});
+  const btn=name=>p.getByRole('button',{name,exact:true});
+  await btn('Voz').waitFor();
+  await btn('Voz').click();
+  await p.locator('canvas[data-ready]').waitFor({timeout:90000});
+  const avatar=p.getByRole('region',{name:'Yosseling 3D'});
+  const composer=p.getByRole('textbox',{name:'Mensaje para Yosseling'});
+  await btn('Hablar con Yosseling').click();
+  await p.waitForFunction(()=>window.voiceStarts>0);
+  await btn('Activar visi\u00f3n en directo').click();
+  const controls=p.getByRole('group',{name:'Controles de Estudio en vivo'});
+  const camera=p.getByRole('region',{name:'C\u00e1mara en vivo integrada'});
+  await controls.waitFor();await camera.waitFor();
+  await p.waitForFunction(()=>[...document.querySelectorAll('video')].some(v=>v.srcObject&&v.videoWidth>0&&v.srcObject.getVideoTracks()[0]?.readyState==='live'));
+  assert.equal(await p.evaluate(()=>window.camRequests),1);
+  assert.equal(await controls.getByRole('button',{name:'Detener micr\u00f3fono'}).getAttribute('aria-pressed'),'true');
+  assert.equal(await controls.getByRole('button',{name:'Apagar c\u00e1mara del estudio'}).getAttribute('aria-pressed'),'true');
+  const vb=await camera.boundingBox(),ab=await avatar.boundingBox(),cb=await composer.boundingBox();
+  assert(vb&&ab&&cb);
+  assert(ab.x+ab.width<=vb.x+4,'Avatar and camera must be side by side');
+  if(width>600)assert(cb.x+cb.width<=ab.x+5,'chat at left in laptop');
+  else assert(vb.y+vb.height<=cb.y+4,'mobile chat stays beneath visual panels');
+  assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  assert.equal(analyses,0,'No automatic frame upload on activation');
+  await controls.getByRole('button',{name:'Detener micr\u00f3fono'}).click();
+  await controls.getByRole('button',{name:'Activar micr\u00f3fono'}).waitFor();
+  assert.equal(await p.evaluate(()=>window.cameraStreams[0].getVideoTracks()[0].readyState),'live','Stopping microphone must not stop camera');
+  await composer.fill('Que ves en la camara?');await composer.press('Enter');
+  await p.locator('[data-chat-message=user]').getByText('Que ves en la camara?',{exact:true}).waitFor();
+  await p.locator('[data-chat-message=assistant]').getByText('Analisis simulado de camara 1.',{exact:true}).waitFor();
+  await camera.getByText('Respuesta en la conversaci\u00f3n.',{exact:true}).waitFor();
+  assert.equal(await camera.getByText('Analisis simulado de camara 1.',{exact:true}).count(),0);
+  assert.equal(analyses,1);
+  await controls.getByRole('button',{name:'Activar micr\u00f3fono'}).click();
+  await camera.getByRole('button',{name:'Describir',exact:true}).click();
+  await p.locator('[data-chat-message=assistant]').getByText('Analisis simulado de camara 2.',{exact:true}).waitFor();
+  assert.equal(await camera.getByText('Analisis simulado de camara 2.',{exact:true}).count(),0);
+  assert.equal(analyses,2);
+  await p.waitForTimeout(1000);
+  const saved=await p.evaluate(()=>new Promise((resolve,reject)=>{const req=indexedDB.open('yosseling-db-guest',3);req.onsuccess=()=>{const db=req.result,query=db.transaction('chats').objectStore('chats').getAll();query.onsuccess=()=>{db.close();resolve(query.result)};query.onerror=()=>reject(query.error)};req.onerror=()=>reject(req.error)}));
+  const messages=saved.flatMap(chat=>chat.messages);
+  assert(messages.some(m=>m.content==='Que ves en la camara?'));
+  assert(messages.some(m=>m.content==='Analisis simulado de camara 1.'));
+  assert(messages.some(m=>m.content==='Analisis simulado de camara 2.'));
+  assert(!JSON.stringify(messages).includes('data:image/jpeg;base64,'),'camera captures must not enter chat storage');
+  if(shots)await p.screenshot({path:path.join(shots,'vision-respuesta-chat-'+width+'.png')});
+  await controls.getByRole('button',{name:'Apagar c\u00e1mara del estudio'}).click();
+  await controls.getByRole('button',{name:'Encender c\u00e1mara del estudio'}).waitFor();
+  assert.equal(await p.evaluate(()=>window.cameraStreams[0].getVideoTracks()[0].readyState),'ended');
+  assert.equal(await controls.getByRole('button',{name:'Detener micr\u00f3fono'}).getAttribute('aria-pressed'),'true','Stopping camera must not stop voice');
+  await controls.getByRole('button',{name:'Encender c\u00e1mara del estudio'}).click();
+  await controls.getByRole('button',{name:'Apagar c\u00e1mara del estudio'}).waitFor();
+  assert.equal(await p.evaluate(()=>window.camRequests),2);
+  // Switch to normal chat and back while the camera is on: same stream, same video DOM.
+  await p.getByRole('group',{name:'Modo de conversaci\u00f3n'}).getByRole('button',{name:'Chat',exact:true}).click();
+  await p.getByRole('region',{name:'Vista previa de la c\u00e1mara. Arrastra para mover.'}).waitFor();
+  await btn('Voz').click();
+  await camera.waitFor();await controls.waitFor();
+  assert.equal(await p.evaluate(()=>window.camRequests),2,'Re-layout should not open camera again');
+  await controls.getByRole('button',{name:'Detener estudio en vivo'}).click();
+  await camera.waitFor({state:'detached'});
+  await p.waitForFunction(()=>window.cameraStreams.every(s=>s.getVideoTracks().every(t=>t.readyState==='ended')));
+  assert.equal(await controls.count(),0);
+  await btn('Editar barra de acciones').click();
+  const editor=p.getByRole('region',{name:'Personalizar acciones'});await editor.waitFor();
+  const eb=await editor.boundingBox();assert(eb&&eb.height>200&&eb.y>=0&&eb.y+eb.height<=height+2);
+  if(shots)await p.screenshot({path:path.join(shots,'editor-expandido-'+width+'.png')});
+  await editor.getByRole('button',{name:'Hecho',exact:true}).click();
+  assert.deepEqual(errors,[]);
+  console.log('Studio, fake camera + mic, privacy, independent toggles, stable stream and responsive layout:',width,'OK');
+  await ctx.close();
+ }
+ }finally{await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1});

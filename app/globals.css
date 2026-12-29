@@ -1181,3 +1181,74 @@ main:has(.app-sidebar) .app-bar .app-wordmark { display:none; }
     .media-arrive, .media-frame { transform: translateY(5px); }
   }
 }
+
+
+/* Theme tokens for the real application shell, not just the page backdrop. */
+:root {
+  --shell-sidebar: rgba(8,6,18,.97);
+  --shell-header: rgba(8,6,18,.72);
+  --shell-chat: rgba(6,4,16,.55);
+}
+html.light {
+  --shell-sidebar:#fff;
+  --shell-header:#fff;
+  --shell-chat:rgba(246,242,252,.56);
+  --bg-primary:#f7f4fb; --bg-panel:#fff; --bg-panel-secondary:#f1eaf8;
+  --border-color:#dfd5eb; --text-white:#30243f; --text-secondary:#65596f;
+}
+html.light .app-bar { background:#fff; border-color:#dfd5eb; }
+html.light .app-sidebar { background:#fff; color:#30243f; }
+html.light .app-sidebar .gradient-text { background-image:linear-gradient(100deg,#7430bc,#3f5da5); }
+html.light .app-sidebar :is(nav button,[class*="text-[#B3B3B3]"],input), html.light .app-bar > div > button:not(.mode-indicator):not(.model-switch), html.light .app-bar > div > .icon-btn { color:#65596f; }
+html.light .app-sidebar nav button[aria-current=page] { color:#6f36b5; background:#eee4fb; }
+html.light .app-sidebar nav button:hover { background:#f2eafb; color:#56318a; }
+html.light .app-sidebar :is(input,[class*="bg-white/5"]) {background-color:#f4effa;border-color:#dfd5eb;}
+html.light .app-sidebar :is(p.text-white,input.text-white) { color:#30243f; }
+html.light .app-sidebar input { color-scheme:light; }
+html.light .app-sidebar [class*="border-white/"], html.light .app-bar [class*="border-white/"] {border-color:#dfd5eb;}
+html.light .app-sidebar [class*="text-purple-300"], html.light .app-sidebar [class*="text-purple-200"] {color:#7343ab;}
+html.light .app-sidebar [class*="text-white/50"] {color:#756783;}
+html.light .app-bar .app-wordmark span, html.light .app-bar .model-switch[aria-pressed=false] span:first-of-type {color:#37264d;}
+html.light .app-bar .model-switch[aria-pressed=false] {background:#f2ebf8;border-color:#dccdeb;}
+html.light .app-bar .model-switch[aria-pressed=false] span[aria-hidden=true] {background:#ddd0e9;}
+html.light .app-bar .model-switch[aria-pressed=false] span[aria-hidden=true] span {background:#8c76a5;}
+html.light .app-bar .model-switch[aria-pressed=true] span:first-of-type {color:#9a4b13;}
+html.light .app-bar .mode-indicator [class*="text-green-300"] {color:#176344;}
+html.light .app-bar .mode-indicator [class*="text-amber-300"] {color:#88510c;}
+html.light .app-bar button[aria-label*="Canvas"] {color:#6936a0;}
+html.light .app-bar button[aria-label*="Notificaciones"] {color:#65596f;}
+html.light .welcome-content {color:#30243f;}
+html.light .welcome-content h1, html.light .welcome-content > p {color:#30243f;text-shadow:none;}
+html.light .welcome-content h1 span {background-image:linear-gradient(100deg,#6534a9,#8450ca,#35669a);}
+html.light .welcome-cards button {background:#fff;border-color:#dbd1e9;box-shadow:0 5px 18px #3b246b0d;}
+html.light .welcome-cards button > span {color:#6945aa;background:#efe4fc;border-color:#ddcbed;}
+html.light .welcome-cards small, html.light .welcome-cards .card-arrow {color:#65596f;}
+html.light .chat-composer .composer-shell {background:#fff;border-color:#cab9e1;box-shadow:0 4px 18px #3b246b0d;}
+html.light .chat-composer textarea {color:#30243f;}
+html.light .chat-composer textarea::placeholder, html.light .chat-composer > p {color:#756781;}
+html.light .chat-composer select {background:#f0e9fa;color:#3c2d54;border-color:#e0d3ef;color-scheme:light;}
+html.light .chat-composer .composer-tools button:not([class*="bg-purple-"]) {color:#65596f;}
+html.light .chat-composer .composer-tools button:hover {background-color:#ede3fa;color:#513582;}
+html.light [data-chat-message=assistant] {color:#312641;}
+html.light [data-chat-message=assistant] :is(h1,h2,h3,th) {color:#312641;}
+html.light [data-chat-message=assistant] a {color:#4b55a7;}
+html.light [data-chat-message=assistant] :is(blockquote,td) {color:#65596f;}
+html.light [data-chat-message=user] {background:linear-gradient(135deg,#7646c6,#5650a9)!important;color:#fff;}
+html.light .chat-composer [class*="text-[#B3B3B3]"] {color:#65596f;}
+
+/* Strong contrast on the legacy utility-based controls when light mode is selected. */
+html.light .app-sidebar nav button {color:#65596f !important;}
+html.light .app-sidebar nav button[aria-current=page] {color:#6f36b5 !important;background:#eee4fb !important;}
+html.light .app-sidebar input {background:#f4effa !important;color:#30243f !important;}
+html.light .app-sidebar input::placeholder {color:#766982 !important;}
+html.light .app-sidebar button[class*="text-purple-200"] {color:#7343ab !important;}
+html.light .app-bar > div > button:not(.mode-indicator):not(.model-switch), html.light .app-bar button[aria-label*="Notificaciones"] {color:#65596f !important;}
+html.light .app-bar .model-switch[aria-pressed=false] {background:#f2ebf8 !important;border-color:#dccdeb !important;}
+html.light .app-bar .model-switch[aria-pressed=false] span:first-of-type {color:#37264d !important;}
+html.light .app-bar .model-switch[aria-pressed=true] span:first-of-type {color:#9a4b13 !important;}
+html.light .app-bar button[aria-label*="Canvas"] {color:#6936a0 !important;}
+html.light .chat-composer .composer-shell {background:#fff !important;box-shadow:0 4px 18px #3b246b14 !important;}
+html.light .chat-composer .composer-shell textarea {color:#30243f !important;}
+html.light .chat-composer .composer-tools button:not([class*="bg-purple-"]) {color:#65596f !important;}
+html.light .chat-composer .composer-tools select {color:#3c2d54 !important;background:#f0e9fa !important;}
+html.light .chat-composer .composer-tools button:hover {color:#513582 !important;}

@@ -44,5 +44,44 @@ export function maybeAppendIllustration(content: string, userPrompt: string, ena
   if (!VISUAL_TOPIC.test(normalize(userPrompt))) return content;
 
   const prompt = buildIllustrationPrompt(userPrompt, content);
-  return `${content.trimEnd()}\n\n[GENERAR_IMAGEN: ${prompt}]`;
+  const parts=content.trim().split(/\n\s*\n/);
+  if(parts.length<2)return `${content.trimEnd()}\n\n[GENERAR_IMAGEN: ${prompt}]`;
+  const index=parts.length>4?Math.ceil(parts.length/2):1;
+  parts.splice(index,0,`[GENERAR_IMAGEN: ${prompt}]`);
+  return parts.join("\n\n");
+}
+export type IllustratedPart = {type:"text";text:string} | {type:"image";prompt:string};
+export function splitIllustratedResponse(content:string): IllustratedPart[] {
+  const regex=/\[GENERAR_IMAGEN:\s*([^\]]+)\]/gi;
+  const parts:IllustratedPart[]=[];
+  let cursor=0,count=0;
+  for(const match of content.matchAll(regex)) {
+    const index=match.index??0;
+    const text=content.slice(cursor,index).trim();
+    if(text)parts.push({type:"text",text});
+    const prompt=match[1]?.trim();
+    if(prompt && count<2){parts.push({type:"image",prompt});count++;}
+    cursor=index+match[0].length;
+  }
+  const tail=content.slice(cursor).trim();if(tail)parts.push({type:"text",text:tail});
+  if(parts.length===2 && parts[0].type==="text" && parts[1].type==="image" && !/\x60\x60\x60/.test(parts[0].text)){
+    const blocks=parts[0].text.split(/\n\s*\n/);
+    if(blocks.length>=2){
+      const index=blocks.length>4?Math.ceil(blocks.length/2):1;
+      return [{type:"text",text:blocks.slice(0,index).join("\n\n")},parts[1],{type:"text",text:blocks.slice(index).join("\n\n")}];
+    }
+  }
+  return parts;
+}
+export function sceneCompanionPrompts(topic:string,response:string): string[] {
+  const marker=response.match(/\[GENERAR_IMAGEN:\s*([^\]]+)\]/i)?.[1]?.trim();
+  const plain=response.replace(/\[GENERAR_IMAGEN:[^\]]+\]/gi,"").replace(/\x60\x60\x60[\s\S]*?\x60\x60\x60/g,"").replace(/[#>*_]/g," ").replace(/\s+/g," ").trim();
+  const base=(marker||cleanTopic(topic)||"the current subject").slice(0,220);
+  const context=plain.slice(0,200);
+  const styles=[
+    "Wide establishing view, show the surrounding environment or overall structure, panoramic viewpoint, clear spatial relationships, cinematic natural lighting.",
+    "Detailed close-up of a specific component, texture, organism or mechanism from the same topic, macro perspective, vivid contrast and entirely different composition.",
+    "A complementary educational cutaway or sequence diagram showing another aspect or process, clean visual organization, alternate viewpoint, distinct colors and shapes."
+  ];
+  return styles.slice(0,plain.length>=1100?3:2).map((style,i)=>"Scene companion illustration "+(i+1)+": "+base+". Subject context: "+context+". "+style+" Make this a separate original illustration, not a copy of another image or the main chat illustration. No text, logos or watermarks.");
 }

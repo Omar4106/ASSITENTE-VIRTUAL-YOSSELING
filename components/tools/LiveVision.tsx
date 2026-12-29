@@ -1,7 +1,8 @@
 'use client';
 
 import { createPortal } from 'react-dom';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import styles from '@/components/chat/studio.module.css';
 import {
   Camera,
   CameraOff,
@@ -21,7 +22,7 @@ const DRAG_MARGIN = 8;
 const CAMERA_START_TIMEOUT_MS = 20_000;
 
 type CameraFacing = 'environment' | 'user';
-type VisionQuestionHandler = (question: string) => Promise<string>;
+type VisionQuestionHandler = (question: string, externalSignal?:AbortSignal) => Promise<string>;
 
 export interface LiveVisionStatus {
   cameraActive: boolean;
@@ -32,8 +33,10 @@ export interface LiveVisionStatus {
 }
 
 interface LiveVisionProps {
+  dockTarget?: HTMLElement | null;
   autoStart?: boolean;
   onAskReady?: (handler: VisionQuestionHandler | null) => void;
+  onQuestion?: (question:string)=>void;
   onStatusChange?: (status: LiveVisionStatus) => void;
   onClose?: () => void;
 }
@@ -57,7 +60,17 @@ function describeCameraError(cameraError: unknown): string {
   return 'No se pudo iniciar la cámara. Comprueba los permisos y vuelve a intentarlo.';
 }
 
-export function LiveVision({ autoStart = false, onAskReady, onStatusChange, onClose }: LiveVisionProps) {
+export function LiveVision({ autoStart = false, dockTarget, onAskReady, onQuestion, onStatusChange, onClose }: LiveVisionProps) {
+  // Keep a stable portal node: moving between floating and docked layouts must not
+  // reacquire permission or replace the live video element while the camera is active.
+  const [host]=useState(()=>typeof document!=="undefined"?document.createElement("div"):null);
+  const docked=Boolean(dockTarget);
+  useLayoutEffect(()=>{
+    if(!host)return;
+    host.className=docked?styles.cameraHost:"";
+    (dockTarget||document.body).appendChild(host);
+    return ()=>{host.remove();};
+  },[host,dockTarget,docked]);
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const analysisAbortRef = useRef<AbortController | null>(null);
@@ -81,6 +94,7 @@ export function LiveVision({ autoStart = false, onAskReady, onStatusChange, onCl
   const dragOffsetRef = useRef<{ x: number; y: number } | null>(null);
   const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+  useEffect(()=>{if(docked)setPosition(null)},[docked]);
 
   /** Start dragging the floating panel from anywhere except its interactive controls. */
   const handleDragStart = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
@@ -184,7 +198,7 @@ export function LiveVision({ autoStart = false, onAskReady, onStatusChange, onCl
     };
   }, [stopCamera]);
 
-  const captureAndAnalyze = useCallback(async (question: string) => {
+  const captureAndAnalyze = useCallback(async (question: string, externalSignal?:AbortSignal) => {
     if (!cameraActiveRef.current) {
       throw new Error('La cámara todavía no está activa. Espera un momento y vuelve a preguntar.');
     }
@@ -202,7 +216,11 @@ export function LiveVision({ autoStart = false, onAskReady, onStatusChange, onCl
     setErrorSource(null);
     const controller = new AbortController();
     analysisAbortRef.current = controller;
+    const abort=()=>controller.abort();
+    if(externalSignal?.aborted)abort();
+    externalSignal?.addEventListener("abort",abort,{once:true});
     try {
+      if(controller.signal.aborted)throw new DOMException("Análisis detenido.","AbortError");
       if (navigator.onLine === false) {
         throw new Error('La vista previa es local. Para analizar una captura necesitas conexión.');
       }
@@ -260,6 +278,7 @@ export function LiveVision({ autoStart = false, onAskReady, onStatusChange, onCl
       }
       throw analysisError;
     } finally {
+      externalSignal?.removeEventListener("abort",abort);
       if (analysisAbortRef.current === controller) {
         analysisAbortRef.current = null;
         isAnalyzingRef.current = false;
@@ -452,6 +471,12 @@ export function LiveVision({ autoStart = false, onAskReady, onStatusChange, onCl
     }
   }, [startCamera, stopCamera]);
 
+  useEffect(()=>{
+    if(!docked)return;
+    const toggle=()=>handleToggleCamera();
+    window.addEventListener("yosseling:studio-camera-toggle",toggle);
+    return ()=>window.removeEventListener("yosseling:studio-camera-toggle",toggle);
+  },[docked,handleToggleCamera]);
   const handleRetry = useCallback(() => {
     stopCamera();
     setError('');
@@ -460,7 +485,8 @@ export function LiveVision({ autoStart = false, onAskReady, onStatusChange, onCl
   }, [startCamera, stopCamera]);
 
   const handleQuickAnalysis = (question: string) => {
-    void captureAndAnalyze(question).catch(() => { /* Error displayed in the preview. */ });
+    if(onQuestion)onQuestion(question);
+    else void captureAndAnalyze(question).catch(() => { /* Error displayed in the preview. */ });
   };
 
   const handleClose = () => {
@@ -474,30 +500,30 @@ export function LiveVision({ autoStart = false, onAskReady, onStatusChange, onCl
       ? 'Vista previa en vivo'
       : 'Cámara apagada';
 
-  if (typeof document === 'undefined') return null;
+  if (!host) return null;
   return createPortal(
     <div
       ref={panelRef}
-      onPointerMove={handleDragMove}
-      onPointerUp={handleDragEnd}
+      onPointerMove={docked?undefined:handleDragMove}
+      onPointerUp={docked?undefined:handleDragEnd}
       onPointerCancel={handleDragEnd}
       onLostPointerCapture={handleDragEnd}
-      className={`pointer-events-auto fixed z-[80] w-[min(320px,calc(100vw-2rem))] max-h-[65dvh] overflow-y-auto overscroll-contain rounded-2xl border border-emerald-300/25 bg-[#0b0a15]/95 shadow-[0_18px_50px_rgba(0,0,0,0.55)] backdrop-blur-md ${
+      className={docked?styles.cameraPanel:`pointer-events-auto fixed z-[80] w-[min(320px,calc(100vw-2rem))] max-h-[65dvh] overflow-y-auto overscroll-contain rounded-2xl border border-emerald-300/25 bg-[#0b0a15]/95 shadow-[0_18px_50px_rgba(0,0,0,0.55)] backdrop-blur-md ${
         isDragging ? 'cursor-grabbing' : 'cursor-grab'
-      } ${position ? '' : 'right-4 top-[max(4.5rem,env(safe-area-inset-top))] sm:right-6'}`}
-      style={position ? { left: position.x, top: position.y } : undefined}
+      } ${position ? '' : 'right-4 top-[max(8.5rem,env(safe-area-inset-top))] sm:right-6 sm:top-[max(4.5rem,env(safe-area-inset-top))]'}`}
+      style={!docked&&position ? { left: position.x, top: position.y } : undefined}
       role="region"
-      aria-label="Vista previa de la cámara. Arrastra para mover."
+      aria-label={docked?"Cámara en vivo integrada":"Vista previa de la cámara. Arrastra para mover."}
     >
-      <div onPointerDown={handleDragStart} className="sticky top-0 z-10 flex touch-none select-none items-center justify-between gap-1.5 border-b border-white/10 bg-[#0b0a15] px-2 py-1">
+      <div onPointerDown={docked?undefined:handleDragStart} className={docked?styles.cameraHeader:"sticky top-0 z-10 flex touch-none select-none items-center justify-between gap-1.5 border-b border-white/10 bg-[#0b0a15] px-2 py-1"}>
         <div className="flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-emerald-100">
-          <GripVertical size={13} className="shrink-0 text-emerald-200/45" aria-hidden="true" />
+          {!docked&&<GripVertical size={13} className="shrink-0 text-emerald-200/45" aria-hidden="true" />}
           <Camera
             size={13}
             aria-hidden="true"
             className={cameraActive ? 'shrink-0 text-emerald-300' : 'shrink-0 text-emerald-200/60'}
           />
-          <span className="truncate" aria-live="polite">{cameraLabel}</span>
+          <span className="truncate" aria-live="polite">{docked&&cameraActive?"Cámara en vivo":cameraLabel}</span>
           {cameraActive && (
             <span className="ml-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400 motion-safe:animate-pulse" aria-hidden="true" />
           )}
@@ -540,7 +566,7 @@ export function LiveVision({ autoStart = false, onAskReady, onStatusChange, onCl
         </div>
       </div>
 
-      <div className="relative aspect-[4/3] max-h-[34dvh] min-h-[142px] w-full bg-black">
+      <div className={docked?styles.cameraViewport:"relative aspect-[4/3] max-h-[34dvh] min-h-[142px] w-full bg-black"}>
         <video
           ref={videoRef}
           autoPlay
@@ -636,7 +662,7 @@ export function LiveVision({ autoStart = false, onAskReady, onStatusChange, onCl
       </div>
 
       {cameraActive && (
-        <div className="flex gap-2 px-2 pt-2 text-xs">
+        <div className={docked?styles.cameraActions:"flex gap-2 px-2 pt-2 text-xs"}>
           <button type="button" disabled={isAnalyzing}
             onClick={() => handleQuickAnalysis('Describe brevemente lo que ves y señala los detalles importantes.')}
             className="min-h-10 flex-1 rounded-xl border border-emerald-300/25 bg-emerald-300/10 text-emerald-100 hover:bg-emerald-300/20 disabled:opacity-50">
@@ -650,21 +676,13 @@ export function LiveVision({ autoStart = false, onAskReady, onStatusChange, onCl
         </div>
       )}
 
-      {analysis && !error ? (
-        <div className="flex items-start gap-1.5 border-t border-white/5 px-3 py-2">
-          <Sparkles size={11} className="mt-0.5 shrink-0 text-emerald-300/80" aria-hidden="true" />
-          <p aria-live="polite" tabIndex={0} className="max-h-32 min-w-0 cursor-text select-text overflow-y-auto whitespace-pre-wrap break-words text-xs leading-relaxed text-white/90">
-            {analysis}
-          </p>
-        </div>
-      ) : (
-        <p className="border-t border-white/5 px-3 py-2 text-[11px] leading-relaxed text-white/70">
-          {cameraActive
-            ? 'Cada botón de análisis o pregunta por voz o texto envía una captura. Arrastra la barra para mover la vista.'
-            : 'Enciende la cámara para preguntar sobre lo que ves. Solo se envía una captura al preguntar.'}
-        </p>
-      )}
+      <p className={docked?styles.cameraNote:"border-t border-white/5 px-3 py-2 text-[11px] leading-relaxed text-white/70"} aria-live="polite">
+        {isAnalyzing?"Analizando captura…":
+         analysis&&!error?"Respuesta en la conversación.":
+         cameraActive?"Solo se envía una captura cuando preguntas.":
+         "Enciende la cámara para preguntar sobre lo que ves."}
+      </p>
     </div>,
-    document.body,
+    host,
   );
 }

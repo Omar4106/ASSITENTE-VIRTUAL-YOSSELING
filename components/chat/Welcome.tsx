@@ -76,11 +76,11 @@ export function Welcome() {
 
   return (
     <section className="welcome-content" aria-labelledby="welcome-heading">
-      <div className="welcome-portrait" aria-hidden="true">
+      <button type="button" className="welcome-portrait" style={{display:"block"}} title="Abrir Yosseling 3D" aria-label="Abrir Yosseling 3D" onClick={()=>window.dispatchEvent(new Event("yosseling:show-avatar"))}>
         <div className="welcome-halo" />
-        <Image src="/assets/images/logo_de_yosseling_sin_fondo_.png" alt="" width={100} height={100} priority />
+        <Image src="/yosseling-retrato.png" alt="" width={144} height={144} priority />
         <span /><i />
-      </div>
+      </button>
       <h1 id="welcome-heading">Hola, soy <span>Yosseling</span></h1>
       <p>¿Qué hacemos hoy?</p>
       <div className="welcome-cards">

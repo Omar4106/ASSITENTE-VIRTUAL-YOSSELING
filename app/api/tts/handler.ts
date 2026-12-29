@@ -287,8 +287,9 @@ function buildPcmWav(fmt: Omit<PcmWavInfo, 'data'>, data: Buffer): Buffer {
 function resolveFreeLlmVoices(language: 'es' | 'en'): string[] {
   const generic = getEnvVar('FREELLMAPI_TTS_VOICE')?.trim();
   if (language === 'es') {
-    const primary = getEnvVar('FREELLMAPI_TTS_VOICE_ES')?.trim() || generic || 'es-MX-DaliaNeural';
-    return Array.from(new Set([primary, 'es-ES-ElviraNeural']));
+    const preferred = (getEnvVar('FREELLMAPI_TTS_VOICE_ES') || '').toLowerCase().trim();
+    const supported = ['carina','celeste','diana','aquila','selena','estrella'];
+    return [supported.includes(preferred) ? preferred : 'celeste'];
   }
   const primary = getEnvVar('FREELLMAPI_TTS_VOICE_EN')?.trim() || generic || 'hannah';
   return Array.from(new Set([primary, 'nova']));
@@ -523,7 +524,7 @@ export async function POST(req: NextRequest) {
     const language = parsed.data.language;
 
     const chosenModel=getEnvVar(language==='es'?'FREELLMAPI_TTS_MODEL_ES':'FREELLMAPI_TTS_MODEL_EN') || (language==='es'?'@cf/deepgram/aura-2-es':'@cf/deepgram/aura-2-en');
-    const fullCacheKey = `full:${chosenModel}:${getEnvVar('YOSSELING_ALLOW_DIRECT_VOICE')??'0'}:${language}:${personality}:${cleanedText}`;
+    const fullCacheKey = `full:${chosenModel}:${resolveFreeLlmVoices(language).join(",")}:${getEnvVar('YOSSELING_ALLOW_DIRECT_VOICE')??'0'}:${language}:${personality}:${cleanedText}`;
     const cached = cacheGet(fullCacheKey);
     if (cached) return audioResponse(cached);
 

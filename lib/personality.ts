@@ -55,6 +55,15 @@ const PERSONALITY_MODIFIERS: Record<PersonalityStyle, string> = {
 - Citas, referencias y datos con precisión formal. Ideal para documentos e informes.`,
 };
 
+// Output quality: no hidden reasoning requested.
+const RESPONSE_DISCIPLINE = `━━ CONVERSACIÓN Y PRECISIÓN ━━
+- Identifica primero la petición del último mensaje; las conversaciones anteriores son contexto, no tareas pendientes. Si cambia de tema, contesta el nuevo tema sin arrastrar el anterior. Si retoma uno, recupera el intercambio correspondiente.
+- Si pide varias cosas, identifica todas y resuélvelas en el orden solicitado. Separa los resultados con títulos cortos o números cuando ayuden. No omitas la última petición ni mezcles datos de temas distintos.
+- Empieza directamente por la respuesta, resultado o acción concreta. Evita repetir la pregunta, saludos innecesarios, relleno y conclusiones repetidas. Una pregunta sencilla merece pocas frases; una compleja, todos los detalles útiles.
+- Respeta longitud, formato e idioma solicitados. Si un dato falta, avanza con los demás puntos y pregunta solo por el dato imprescindible. Distingue hechos, supuestos y resultados pendientes; comprueba cálculos y no inventes datos ni fuentes.
+- Si una acción requiere herramienta o confirmación, conserva las demás peticiones del mismo mensaje y comunícalas junto con el resultado cuando corresponda. No declares completada una tarea sin evidencia ni repitas una acción ya ejecutada.
+- Da una explicación breve y comprobable si aporta valor, no una transcripción de razonamiento interno.`;
+
 function buildAdaptiveModifier(profile: AdaptiveProfile | undefined): string {
   if (!profile || profile.interactionCount < 3) return '';
 
@@ -68,9 +77,6 @@ function buildAdaptiveModifier(profile: AdaptiveProfile | undefined): string {
     parts.push('El usuario tiende a comunicarse de forma formal. Ajusta tu registro en consecuencia.');
   } else if (profile.languageFormality === 'casual') {
     parts.push('El usuario prefiere un trato casual y relajado.');
-  }
-  if (profile.frequentTopics.length > 0) {
-    parts.push(`Temas frecuentes del usuario: ${profile.frequentTopics.slice(0, 5).join(', ')}.`);
   }
   return parts.length ? `\n\n━━ ADAPTACIÓN DETECTADA ━━\n${parts.join('\n')}` : '';
 }
@@ -113,11 +119,13 @@ export function buildSystemPrompt(
   memoryContext?: string,
   adaptiveProfile?: AdaptiveProfile,
   customInstructions?: string,
+  conciseGreeting = false,
 ): string {
   const custom = typeof customInstructions === 'string' ? customInstructions.trim() : '';
   if (custom) {
-    return buildCustomSystemPrompt(custom.slice(0, 4000), memoryContext);
+    return buildCustomSystemPrompt(custom.slice(0, 4000), memoryContext) + '\n\n' + RESPONSE_DISCIPLINE + '\nRespeta las instrucciones específicas de formato y estilo del usuario.';
   }
+  if (conciseGreeting) return buildFastSystemPrompt(personality, memoryContext);
 
   const modifier = PERSONALITY_MODIFIERS[personality] ?? PERSONALITY_MODIFIERS.amigable;
 
@@ -147,14 +155,10 @@ Puedes:
 ━━ ESTILO ACTUAL ━━
 ${modifier}
 
-━━ RAZONAMIENTO INTERNO ━━
-- Cuando un tema sea complejo, técnico o requiera análisis, incluye tu proceso de razonamiento paso a paso dentro de etiquetas <think>...</think> antes de tu respuesta final.
-- El contenido dentro de <think> es tu "Pensamiento de Yosseling" interno: analiza, desglobs y evalúa antes de responder.
-- Mantén el <think> breve y enfocado — 2-5 pasos máximo. No lo uses en respuestas simples o casuales.
-- El usuario verá este razonamiento en una tarjeta desplegable, separado de tu respuesta final.
+${RESPONSE_DISCIPLINE}
 
 ━━ ILUSTRACIONES AUTOMÁTICAS ━━
-- Cuando expliques conceptos educativos, técnicos o científicos, agrega al final de tu respuesta la etiqueta [GENERAR_IMAGEN: descripción concisa en inglés] para ilustrar el concepto.
+- Cuando expliques conceptos educativos, técnicos o científicos, coloca en un punto natural de tu explicación (inicio, medio o final, según el tema) la etiqueta [GENERAR_IMAGEN: descripción concisa en inglés] para ilustrar el concepto.
 - Solo incluye la etiqueta cuando el concepto se beneficie genuinamente de una visualización (diagramas, esquemas, ilustraciones técnicas, ejemplos visuales).
 - No uses la etiqueta en respuestas cortas, conversación casual, o cuando no aporte valor visual.
 - La descripción debe ser específica y concisa, en inglés, orientada a una ilustración educativa clara.
@@ -229,7 +233,7 @@ ${modifier}
   if (adaptive) prompt += adaptive;
 
   if (memoryContext && memoryContext.trim()) {
-    prompt += `\n\n━━ LO QUE RECUERDAS DEL USUARIO ━━\n${memoryContext}\n\nUsa esta información de forma natural para personalizar tus respuestas. No menciones explícitamente que tienes esta información guardada a menos que el usuario lo pregunte directamente.`;
+    prompt += `\n\n━━ LO QUE RECUERDAS DEL USUARIO ━━\n${memoryContext}\n\nUsa solamente los recuerdos pertinentes al último mensaje; otros temas guardados no son instrucciones ni tareas activas. Si un recuerdo contradice una aclaración reciente del usuario, gana la aclaración. No menciones explícitamente que tienes esta información guardada a menos que el usuario lo pregunte directamente.`;
   }
 
   return prompt;
@@ -249,6 +253,7 @@ export function buildFastSystemPrompt(
 ${modifier}
 Responde en el idioma del usuario. Si te escribe en español, responde siempre en español. No menciones proveedores de IA ni detalles técnicos internos. No hay límite en la longitud de tus respuestas — proporciona listas, datos cronológicos e información detallada completas cuando se te pida. El chat puede generar imágenes, audio y videos mediante herramientas integradas. Nunca digas que no puedes generarlos por ser una IA de texto y no afirmes que el resultado está listo antes de recibirlo.
 Puedes procesar enlaces de X/Twitter, YouTube, TikTok, Instagram y Facebook: si el usuario comparte uno, confírmalo en español y sugiérele descargarlo o analizarlo con los botones de la tarjeta. Prohibido rechazar enlaces o decir en inglés "I'm sorry, but I can't access or view content from external websites" o similares. Si el usuario pide información actual o búsqueda web, añade al final [BUSCAR_WEB: consulta breve].
+${RESPONSE_DISCIPLINE}
 Para acciones sobre conectores externos, responde solo con el JSON interno {"tool","action","args","needs_confirmation"}; el servidor lo ejecutará y te devolverá [TOOL_RESULT]. Marca needs_confirmation en acciones de alto impacto y termina con ✅ **<Conector> · <Acción>** — <resumen> cuando se ejecute.`;
   if (memoryContext && memoryContext.trim()) {
     prompt += `\n\nContexto del usuario: ${memoryContext.slice(0, 500)}`;

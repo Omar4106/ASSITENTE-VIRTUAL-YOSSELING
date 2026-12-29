@@ -82,7 +82,7 @@ export function AdvancedTools({ isActive = true, setConversationSection }: Advan
   }, [activeConversationSection, activeTab, isActive, setConversationSection]);
 
   return (
-    <div className="tools-shell flex h-full min-h-0 flex-col overflow-hidden">
+    <div className="tools-shell flex flex-1 w-full min-w-0 h-full min-h-0 flex-col overflow-hidden">
       <nav
         aria-label="Herramientas avanzadas"
         className="tools-tabbar flex shrink-0 gap-1.5 overflow-x-auto px-3 py-2.5 sm:px-6"
@@ -115,7 +115,7 @@ export function AdvancedTools({ isActive = true, setConversationSection }: Advan
         aria-labelledby={`tool-tab-${activeTab}`}
         className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6 sm:py-6"
       >
-        <div className="mx-auto max-w-4xl">
+        <div className="w-full min-w-0">
           {visitedTabs.has('job') && (
             <div hidden={activeTab !== 'job'} className={activeTab === 'job' ? 'tool-panel-enter' : undefined}>
               <JobRadar />

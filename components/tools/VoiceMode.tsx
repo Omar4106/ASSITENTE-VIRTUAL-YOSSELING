@@ -129,6 +129,7 @@ export function VoiceMode({ onAskVision, onStatusChange }: VoiceModeProps = {}) 
   const currentSpokenTextRef = useRef('');
   const isStreamingRef = useRef(isStreaming);
   const onAskVisionRef = useRef(onAskVision);
+  const visionTurnRef = useRef(false);
   const handleUtteranceRef = useRef<(text: string) => void>(() => undefined);
   const flushRecognitionBufferRef = useRef<() => void>(() => undefined);
 
@@ -326,8 +327,12 @@ export function VoiceMode({ onAskVision, onStatusChange }: VoiceModeProps = {}) 
       try {
         let visualReply: string | null | undefined = null;
         if (onAskVisionRef.current) {
+          visionTurnRef.current=true;
           try {
-            visualReply = await onAskVisionRef.current(text);
+            const pending = onAskVisionRef.current(text);
+            const originatingChat=useAppStore.getState().activeChatId;
+            visualReply = await pending;
+            if(useAppStore.getState().activeChatId!==originatingChat){waitingForReplyRef.current=false;resumeListeningSoon();return;}
           } catch (visionError) {
             if (!activeRef.current || recognitionRef.current !== currentSession) return;
             waitingForReplyRef.current = false;
@@ -339,6 +344,8 @@ export function VoiceMode({ onAskVision, onStatusChange }: VoiceModeProps = {}) 
             // Se avisa por voz y se mantiene el bucle manos libres sin cerrar la conversación.
             await speakGuarded(message);
             return;
+          } finally {
+            visionTurnRef.current=false;
           }
         }
         if (visualReply !== null && visualReply !== undefined) {
@@ -524,7 +531,7 @@ export function VoiceMode({ onAskVision, onStatusChange }: VoiceModeProps = {}) 
   useEffect(() => {
     const wasStreaming = wasStreamingRef.current;
     wasStreamingRef.current = isStreaming;
-    if (!wasStreaming || isStreaming || !waitingForReplyRef.current) return;
+    if (!wasStreaming || isStreaming || !waitingForReplyRef.current || visionTurnRef.current) return;
 
     waitingForReplyRef.current = false;
     const chat = chats.find((item) => item.id === activeChatId);

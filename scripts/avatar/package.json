@@ -1,0 +1,12 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "export": "node export.mjs"
+  },
+  "devDependencies": {
+    "three": "0.179.1",
+    "esbuild": "0.28.2"
+  }
+}

@@ -37,7 +37,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="es" className="dark" suppressHydrationWarning>
-      <body className="font-sans dark" suppressHydrationWarning>
+      <body className="font-sans" suppressHydrationWarning>
         <CapacitorAuthListener />
         <ServiceWorkerRegistration />
         <Toaster theme="dark" position="top-center" />

@@ -11,13 +11,14 @@ export function CinematicBackground() {
   const isListening = useAppStore((s) => s.isListening);
   const animatedBackground = useAppStore((s) => s.settings.animatedBackground);
   const reduceMotion = useReducedMotion();
+  const light = useAppStore((s) => s.settings.theme === 'light');
 
   const mouseRef = useRef({ x: 0.5, y: 0.5 });
   const getMousePos = useCallback(() => mouseRef.current, []);
 
   // Track mouse position normalized 0-1
   useEffect(() => {
-    if (!animatedBackground || reduceMotion) return;
+    if (light || !animatedBackground || reduceMotion) return;
     const handler = (e: MouseEvent) => {
       mouseRef.current = {
         x: e.clientX / window.innerWidth,
@@ -26,7 +27,9 @@ export function CinematicBackground() {
     };
     window.addEventListener('mousemove', handler, { passive: true });
     return () => window.removeEventListener('mousemove', handler);
-  }, [animatedBackground, reduceMotion]);
+  }, [animatedBackground, reduceMotion, light]);
+
+  if (light) return null;
 
   return (
     <div className="fixed inset-0 overflow-hidden" style={{ zIndex: 0, pointerEvents: 'none' }} aria-hidden="true">

@@ -47,9 +47,7 @@ export function Header({ onOpenTools, isToolsOpen, onToggleWorkspace }: HeaderPr
 
   const toggleTheme = () => {
     updateSettings({ theme: isDark ? 'light' : 'dark' });
-    if (typeof document !== 'undefined') {
-      document.documentElement.classList.toggle('light', isDark);
-    }
+    // The root theme is synchronized by app/page.tsx, including persisted settings.
   };
 
   return (
@@ -140,6 +138,7 @@ export function Header({ onOpenTools, isToolsOpen, onToggleWorkspace }: HeaderPr
         <button
           type="button"
           onClick={toggleTheme}
+          aria-pressed={!isDark}
           aria-label={isDark ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'}
           title={isDark ? 'Tema claro' : 'Tema oscuro'}
           className="icon-btn relative rounded-lg p-2 text-[#B3B3B3] hover:bg-white/5 hover:text-white"

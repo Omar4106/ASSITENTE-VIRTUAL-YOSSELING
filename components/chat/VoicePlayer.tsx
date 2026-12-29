@@ -12,6 +12,7 @@ interface VoicePlayerProps {
   onToggleVolume: () => void;
   onStop: () => void;
   isMuted: boolean;
+  inline?: boolean;
 }
 
 function formatTime(seconds: number): string {
@@ -21,7 +22,7 @@ function formatTime(seconds: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
-export function VoicePlayer({ voiceState, onSeek, onSkip, onTogglePlay, onToggleVolume, onStop, isMuted }: VoicePlayerProps) {
+export function VoicePlayer({ voiceState, onSeek, onSkip, onTogglePlay, onToggleVolume, onStop, isMuted, inline = false }: VoicePlayerProps) {
   const { isSpeaking, isPaused, progress, duration, currentTime } = voiceState;
 
   const handleSeekbarClick = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -42,7 +43,7 @@ export function VoicePlayer({ voiceState, onSeek, onSkip, onTogglePlay, onToggle
           animate={{ y: 0, opacity: 1, scale: 1 }}
           exit={{ y: 20, opacity: 0, scale: 0.98 }}
           transition={{ duration: 0.24, ease: [0.23, 1, 0.32, 1] }}
-          className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] left-1/2 z-50 w-[min(680px,calc(100vw-1.5rem))] -translate-x-1/2 md:bottom-5"
+          className={inline ? "relative z-10 mx-auto w-full max-w-[680px] shrink-0 px-3 pb-2" : "fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] left-1/2 z-50 w-[min(680px,calc(100vw-1.5rem))] -translate-x-1/2 md:bottom-5"}
         >
           <div
             className="rounded-2xl border border-purple-500/30 px-3 py-3 sm:px-5 sm:py-3.5"

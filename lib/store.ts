@@ -204,6 +204,7 @@ interface AppState {
       lyrics?: string;
     },
   ) => Promise<void>;
+  sendVisionMessage: (question:string, analyze:(question:string,signal:AbortSignal)=>Promise<string>)=>Promise<string>;
   setConversationSection: (section: ConversationSection) => void;
   stopStreaming: () => void;
   editMessage: (chatId: string, messageId: string, content: string) => Promise<void>;
@@ -762,6 +763,37 @@ export const useAppStore = create<AppState>()(
       } finally {
         if (get().abortController === controller) set({ isStreaming: false, abortController: null });
       }
+    },
+    // Live vision writes a normal chat turn without persisting the private camera frame.
+    sendVisionMessage: async (question, analyze) => {
+      const content=question.trim();
+      if(!content)throw new Error('Escribe una pregunta sobre la cámara.');
+      const state=get();
+      if(state.isStreaming)throw new Error('Espera a que termine la respuesta actual.');
+      const owner=state.authUser?.id;
+      const now=Date.now();
+      const current=state.chats.find(chat=>chat.id===state.activeChatId);
+      const chat:Chat=current??{id:genId(),title:content.slice(0,40)||'Cámara en vivo',messages:[],createdAt:now,updatedAt:now,model:state.selectedModel,provider:state.selectedProvider,section:state.activeConversationSection};
+      const user:Message={id:genId(),role:'user',content,timestamp:now,section:'vision'};
+      const assistant:Message={id:genId(),role:'assistant',content:'',timestamp:now+1,section:'vision',isStreaming:true};
+      const updated:Chat={...chat,messages:[...chat.messages,user,assistant],updatedAt:now};
+      const controller=new AbortController();
+      set(prev=>({chats:current?prev.chats.map(item=>item.id===chat.id?updated:item):[updated,...prev.chats],activeChatId:chat.id,isStreaming:true,abortController:controller}));
+      let result='';
+      try {
+        result=(await analyze(content,controller.signal)).trim();
+        if(controller.signal.aborted)throw new DOMException('Análisis detenido.','AbortError');
+        if(!result)throw new Error('La cámara no devolvió una respuesta.');
+      } catch(err) {
+        result=controller.signal.aborted||(err instanceof Error&&err.name==='AbortError')?'Análisis de cámara detenido.':'No pude analizar la cámara: '+(err instanceof Error?err.message:'Inténtalo de nuevo.');
+      }
+      try {
+        // A response always belongs to the initiating chat and profile.
+        if(get().authUser?.id===owner)await persistAssistantMessage(chat.id,assistant.id,result);
+      } finally {
+        if(get().abortController===controller)set({isStreaming:false,abortController:null});
+      }
+      return result;
     },
     stopStreaming: () => {
       planStop = true;

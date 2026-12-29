@@ -1,5 +1,8 @@
 'use client';
 
+import { requestSceneVisual } from '@/components/avatar/scene-visual';
+import { getRuntimeMode } from '@/lib/yosseling-engine';
+import { splitIllustratedResponse } from '@/lib/illustrations';
 import { memo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useState, useCallback, useEffect } from 'react';
@@ -254,7 +257,7 @@ function RegisteredTable({ cabeceras, filas, clase }: RegisteredTableProps): JSX
   );
 }
 
-function AutoIllustration({ prompt }: { prompt: string }) {
+function AutoIllustration({ prompt, chatId, messageId }: { prompt: string; chatId: string; messageId: string }) {
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -266,19 +269,8 @@ function AutoIllustration({ prompt }: { prompt: string }) {
       setLoading(true);
       setError(null);
       try {
-        const res = await fetch('/api/generate-image', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ prompt }),
-        });
-        const data = (await res.json()) as { success?: boolean; imageUrl?: string; error?: string };
-        if (cancelled) return;
-        if (!res.ok || !data.imageUrl) {
-          setError(data.error ?? 'No pude generar la ilustración.');
-          setImageUrl(null);
-        } else {
-          setImageUrl(data.imageUrl);
-        }
+        const visual = await requestSceneVisual(chatId,messageId,prompt);
+        if (!cancelled) setImageUrl(visual.url);
       } catch {
         if (!cancelled) {
           setError('Error de red al generar la imagen.');
@@ -289,7 +281,7 @@ function AutoIllustration({ prompt }: { prompt: string }) {
       }
     })();
     return () => { cancelled = true; };
-  }, [prompt, retryToken]);
+  }, [prompt, retryToken, chatId, messageId]);
 
   if (loading) {
     return (
@@ -320,7 +312,7 @@ function AutoIllustration({ prompt }: { prompt: string }) {
   }
 
   return (
-    <a href={imageUrl} target="_blank" rel="noopener noreferrer" className="mt-3 block overflow-hidden rounded-2xl bg-white/[0.03]">
+    <a data-scene-illustration="true" href={imageUrl} target="_blank" rel="noopener noreferrer" download={imageUrl.startsWith("data:image/")?"ilustracion."+ (imageUrl.startsWith("data:image/webp")?"webp":imageUrl.startsWith("data:image/jpeg")?"jpg":"png"):undefined} className="mt-3 block overflow-hidden rounded-2xl bg-white/[0.03]">
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src={imageUrl}
@@ -367,8 +359,12 @@ export const MessageBubble = memo(function MessageBubble({ message, chatId, onSp
      message.imageUrl ||
      message.videoUrl ||
      message.audioUrl)
-    ? message.content.replace(GENERAR_DIAGRAMA_REGEX, '').replace(GENERAR_FICHA_REGEX, '').replace(GENERAR_TABLA_REGEX, '').replace(GENERAR_IMAGEN_REGEX, '').trim()
+    ? message.content.replace(GENERAR_DIAGRAMA_REGEX, '').replace(GENERAR_FICHA_REGEX, '').replace(GENERAR_TABLA_REGEX, '').replace(/\[GENERAR_IMAGEN:\s*[^\]]+\]/gi, '').trim()
     : message.content;
+
+  const illustratedParts = !isUser && !message.isStreaming && generarImagenPrompt && getRuntimeMode() !== "local"
+    ? splitIllustratedResponse(message.content.replace(GENERAR_DIAGRAMA_REGEX, "").replace(GENERAR_FICHA_REGEX, "").replace(GENERAR_TABLA_REGEX, ""))
+    : [{type:"text" as const,text:displayContent}];
 
   const isEmptyStreaming = !isUser && message.isStreaming && !message.content && !message.reasoning && !message.imageUrl && !message.isMediaGenerating;
 
@@ -422,6 +418,7 @@ export const MessageBubble = memo(function MessageBubble({ message, chatId, onSp
               ? 'rounded-2xl rounded-tr-sm px-4 py-3 text-white'
               : 'text-[15px] leading-7 text-white/95'
           )}
+          data-chat-message={isUser ? 'user' : 'assistant'}
           style={isUser ? {
             background: 'linear-gradient(135deg, rgba(124,58,237,0.75) 0%, rgba(79,70,229,0.7) 100%)',
             backdropFilter: 'blur(16px)',
@@ -525,8 +522,10 @@ export const MessageBubble = memo(function MessageBubble({ message, chatId, onSp
                   </a>
                 </div>
               )}
-              {displayContent && (!isUser ? (
-                <ReactMarkdown
+              {(!isUser ? illustratedParts.map((part,index) => part.type==="image" ? (
+                <AutoIllustration key={index+":"+part.prompt} prompt={part.prompt} chatId={chatId} messageId={message.id} />
+              ) : part.text ? (
+                <ReactMarkdown key={index}
                   remarkPlugins={[remarkGfm]}
                   components={{
                     code({ className, children, ...props }) {
@@ -558,11 +557,11 @@ export const MessageBubble = memo(function MessageBubble({ message, chatId, onSp
                     a({ href, children }) { return <a href={href} target="_blank" rel="noopener noreferrer" className="text-blue-400 underline hover:text-blue-300">{children}</a>; },
                   }}
                 >
-                  {displayContent}
+                  {part.text}
                 </ReactMarkdown>
-              ) : (
+              ) : null) : displayContent ? (
                 <p className="whitespace-pre-wrap">{displayContent}</p>
-              ))}
+              ) : null)}
 
               {/* Auto diagrama (SVG dinámico) */}
               {!isUser && !message.isStreaming && generarDiagramaPrompt && (
@@ -577,11 +576,6 @@ export const MessageBubble = memo(function MessageBubble({ message, chatId, onSp
               {/* Auto tabla */}
               {!isUser && !message.isStreaming && generarTablaPrompt && (
                 <RegisteredTable {...JSON.parse(generarTablaPrompt)} />
-              )}
-
-              {/* Auto illustration */}
-              {!isUser && !message.isStreaming && generarImagenPrompt && (
-                <AutoIllustration prompt={generarImagenPrompt} />
               )}
 
               {message.isStreaming && (

@@ -3,11 +3,13 @@
 import { originals, openStudio } from '@/lib/visual-project';
 import { useState, useRef, useCallback, KeyboardEvent, useEffect } from 'react';
 import dynamic from 'next/dynamic';
+import { createPortal } from 'react-dom';
+import studio from './studio.module.css';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import {
   Send, Square, Mic, MicOff, Paperclip, Image as ImageIcon, FileText,
   Printer, X, Maximize2, Minimize2, Sparkles, WandSparkles, Music2, Film, Camera,
-  MoreHorizontal, Bot, Globe
+  MoreHorizontal, Bot, Globe, CameraOff, Volume2, VolumeX
 } from 'lucide-react';
 import { useAppStore } from '@/lib/store';
 import type { AgentRole, ImageGenerationProvider } from '@/types';
@@ -15,6 +17,7 @@ import { AGENT_PROFILES, AGENT_ROLE_IDS, getAgentProfile } from '@/lib/agents';
 import { useVoice } from '@/hooks/useVoice';
 import { useFileUpload } from '@/hooks/useFileUpload';
 import { cn } from '@/lib/utils';
+import { YosselingAvatar } from '@/components/avatar/YosselingAvatar';
 import { VoiceMode, type VoiceModeStatus } from '@/components/tools/VoiceMode';
 
 const LiveVisionPanel = dynamic(
@@ -22,7 +25,7 @@ const LiveVisionPanel = dynamic(
   { ssr: false, loading: () => null }
 );
 
-type VisionQuestionHandler = (question: string) => Promise<string>;
+type VisionQuestionHandler = (question: string, signal?:AbortSignal) => Promise<string>;
 interface LiveVisionStatus {
   cameraActive: boolean;
   cameraStarting: boolean;
@@ -46,7 +49,19 @@ const INITIAL_VISION_STATUS: LiveVisionStatus = {
   analysis: '',
 };
 
-export function InputBar() {
+type DialogueProps = {
+  active?: boolean;
+  dialogueOpen?: boolean;
+  onDialogueOpenChange?: (open: boolean) => void;
+  avatarDock?: HTMLDivElement | null;
+  visionDock?: HTMLDivElement | null;
+  studioControlsDock?: HTMLDivElement | null;
+  onVisionOpenChange?: (open:boolean)=>void;
+  onToggleVolume?: () => void;
+  isMuted?: boolean;
+};
+
+export function InputBar({ active = true, dialogueOpen, onDialogueOpenChange, avatarDock, visionDock, studioControlsDock, onVisionOpenChange, onToggleVolume, isMuted }: DialogueProps = {}) {
   const {
     isStreaming, stopStreaming, sendMessage,
     pendingFiles, removePendingFile, clearPendingFiles,
@@ -54,7 +69,7 @@ export function InputBar() {
     agentMode, setAgentMode, agentState, setAgentRole, runAgentTask, openWebExplorer,
   } = useAppStore();
   const activeAgent = getAgentProfile(agentState.role);
-  const { startListening, stopListening, dictationPhase } = useVoice();
+  const { startListening, stopListening, cancelListening, dictationPhase } = useVoice();
   const dictating = dictationPhase !== 'idle';
   const dictationLabel = dictationPhase === 'recording' ? 'Detener y transcribir'
     : dictating ? 'Cancelar dictado' : 'Dictar mensaje';
@@ -72,6 +87,8 @@ export function InputBar() {
   const [isVisionActive, setIsVisionActive] = useState(false);
   const [voiceStatus, setVoiceStatus] = useState(INITIAL_VOICE_STATUS);
   const [visionStatus, setVisionStatus] = useState(INITIAL_VISION_STATUS);
+  const studioOpen=Boolean(active&&dialogueOpen&&isVisionActive&&visionDock&&studioControlsDock);
+  useEffect(()=>onVisionOpenChange?.(isVisionActive),[isVisionActive,onVisionOpenChange]);
   const [imageProvider, setImageProvider] = useState<ImageGenerationProvider>('auto');
   const [localRender, setLocalRender] = useState(true);
   const localMedia = localRender && mediaMode !== 'edit-image';
@@ -82,6 +99,17 @@ export function InputBar() {
   const visionQuestionRef = useRef<VisionQuestionHandler | null>(null);
   const moreRef = useRef<HTMLDivElement>(null);
   const reduceMotion = useReducedMotion();
+
+  useEffect(() => {
+    if (active) return;
+    window.dispatchEvent(new Event("yosseling:voice-stop"));
+    cancelListening();
+    visionQuestionRef.current = null;
+    setIsVisionActive(false);
+    setVisionStatus(INITIAL_VISION_STATUS);
+    setIsMoreOpen(false);
+    setIsMediaDialogOpen(false);
+  }, [active, cancelListening]);
 
   useEffect(() => {
     if (!isMoreOpen) return;
@@ -109,8 +137,8 @@ export function InputBar() {
 
   // La vista previa solo pide acceso a la cámara. El micrófono se activa por separado.
   const openVision = useCallback(() => {
-    setIsVisionActive(true);
-  }, []);
+    if(active)setIsVisionActive(true);
+  }, [active]);
 
   useEffect(() => {
     window.addEventListener('yosseling:open-vision', openVision);
@@ -125,7 +153,7 @@ export function InputBar() {
     if (!isVisionActive) return null;
     const handler = visionQuestionRef.current;
     if (!handler) throw new Error('La cámara sigue iniciándose. Espera un momento y vuelve a preguntar.');
-    return handler(question);
+    return useAppStore.getState().sendVisionMessage(question,handler);
   }, [isVisionActive]);
 
   const toggleVoiceMode = () => {
@@ -158,6 +186,25 @@ export function InputBar() {
     return () => window.cancelAnimationFrame(frame);
   }, [composerDraft, setComposerDraft]);
 
+  // Quick actions only prepare an editable prompt; they never submit or discard a draft.
+  useEffect(() => {
+    const prepareSceneDraft = (event: Event) => {
+      const draft = (event as CustomEvent<string>).detail;
+      if (typeof draft !== 'string' || !draft) return;
+      setInput(current => current.trim() ? current.trimEnd() + '\n' + draft : draft);
+      window.requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(el.value.length, el.value.length);
+        el.style.height = 'auto';
+        el.style.height = Math.min(el.scrollHeight, 120) + 'px';
+      });
+    };
+    window.addEventListener('yosseling:scene-draft', prepareSceneDraft);
+    return () => window.removeEventListener('yosseling:scene-draft', prepareSceneDraft);
+  }, []);
+
   const handleSend = useCallback(async () => {
     const content = input.trim();
     if (!content && pendingFiles.length === 0) return;
@@ -172,7 +219,7 @@ export function InputBar() {
         // No SpeechRecognition dependency. Keep the question editable if the request fails.
         const draft = input;
         try {
-          await visionQuestionRef.current(content);
+          await askAboutVision(content);
           setInput(current => current === draft ? '' : current);
         } catch { /* LiveVision displays the error next to the frame. */ }
       }
@@ -191,7 +238,7 @@ export function InputBar() {
 
     clearPendingFiles();
     await sendMessage(content, files.length > 0 ? files : undefined);
-  }, [input, pendingFiles, isStreaming, isVisionActive, visionStatus.cameraActive, visionStatus.isAnalyzing, voiceStatus.active, clearPendingFiles, sendMessage, agentMode, runAgentTask]);
+  }, [input, pendingFiles, isStreaming, isVisionActive, visionStatus.cameraActive, visionStatus.isAnalyzing, voiceStatus.active, clearPendingFiles, sendMessage, agentMode, runAgentTask, askAboutVision]);
 
   const openMediaDialog = useCallback((mode: typeof mediaMode) => {
     setMediaMode(mode);
@@ -344,7 +391,7 @@ export function InputBar() {
         />
 
         {/* Toolbar */}
-        <div className="composer-tools relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1.5 gap-y-1 px-2 pb-2 sm:gap-x-2 sm:px-3 sm:pb-3">
+        <div className={cn("composer-tools relative grid items-center gap-x-1.5 gap-y-1 px-2 pb-2 sm:gap-x-2 sm:px-3 sm:pb-3", dialogueOpen ? "grid-cols-[minmax(0,1fr)_auto_auto]" : "grid-cols-[minmax(0,1fr)_auto]")}>
           <div className="flex min-w-0 flex-1 items-center gap-1">
             <label className="sr-only" htmlFor="chat-output-mode">Tipo de respuesta</label>
             <select
@@ -436,8 +483,8 @@ export function InputBar() {
             </div>
           </div>
 
-          <div className="col-span-2 flex items-center justify-center gap-2 sm:absolute sm:left-1/2 sm:top-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2">
-            <div className="relative h-14 w-14 shrink-0 sm:h-[58px] sm:w-[58px]">
+          <div className={cn("flex items-center justify-center gap-2", dialogueOpen ? "col-start-2 row-start-1" : "col-span-2 sm:absolute sm:left-1/2 sm:top-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2")}>
+            {!dialogueOpen && <div className="relative h-14 w-14 shrink-0 sm:h-[58px] sm:w-[58px]">
               <motion.div
                 aria-hidden="true"
                 className="absolute -inset-1 rounded-full opacity-70 blur-[5px] transition-opacity duration-200 hover:opacity-100"
@@ -480,7 +527,7 @@ export function InputBar() {
                   ? <MicOff size={18} className="relative z-10 drop-shadow-[0_0_5px_rgba(165,243,252,0.9)]" />
                   : <Mic size={18} className="relative z-10 drop-shadow-[0_0_5px_rgba(165,243,252,0.9)]" />}
               </motion.button>
-            </div>
+            </div>}
             <motion.button
               type="button"
               whileHover={{ scale: 1.07, y: -1 }}
@@ -509,7 +556,7 @@ export function InputBar() {
             aria-label={isStreaming ? 'Detener respuesta' : 'Enviar mensaje'}
             title={isStreaming ? 'Detener respuesta' : 'Enviar mensaje'}
             className={cn(
-              'pressable col-start-2 row-start-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl sm:h-10 sm:w-10',
+              'pressable row-start-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl sm:h-10 sm:w-10', dialogueOpen ? 'col-start-3' : 'col-start-2',
               isStreaming
                 ? 'bg-red-500/20 border border-red-500/30 text-red-400 hover:bg-red-500/30'
                 : (input.trim() || pendingFiles.length > 0)
@@ -716,6 +763,17 @@ export function InputBar() {
         accept="image/png,image/jpeg,image/webp,image/gif"
         onChange={e => { if (e.target.files) processFiles(e.target.files); e.target.value = ''; }}
       />
+      <YosselingAvatar studioMode={studioOpen} status={voiceStatus} onVoice={toggleVoiceMode} dictating={dictating} dialogueOpen={dialogueOpen} onDialogueOpenChange={onDialogueOpenChange} dockTarget={avatarDock} onToggleVolume={onToggleVolume} isMuted={isMuted} />
+      {studioOpen && studioControlsDock && createPortal(
+        <div className={studio.controlBar} role="group" aria-label="Controles de Estudio en vivo">
+          <div className={studio.status} aria-live="polite"><span data-on={voiceStatus.active}/>{voiceStatus.listening?"Escuchando":voiceStatus.active?"Voz activa":"Voz pausada"}</div>
+          <button type="button" aria-label={voiceStatus.active?"Detener micrófono":"Activar micrófono"} aria-pressed={voiceStatus.active} onClick={toggleVoiceMode} disabled={dictating||(!voiceStatus.active&&isStreaming)}><Mic size={17}/> <span>Micrófono</span></button>
+          <button type="button" aria-label={visionStatus.cameraActive?"Apagar cámara del estudio":"Encender cámara del estudio"} aria-pressed={visionStatus.cameraActive} disabled={visionStatus.cameraStarting} onClick={()=>window.dispatchEvent(new Event("yosseling:studio-camera-toggle"))}>{visionStatus.cameraActive?<Camera size={17}/>:<CameraOff size={17}/>} <span>Cámara</span></button>
+          <button type="button" aria-label={isMuted?"Activar sonido":"Silenciar sonido"} aria-pressed={Boolean(isMuted)} onClick={onToggleVolume}>{isMuted?<VolumeX size={17}/>:<Volume2 size={17}/>} <span>Sonido</span></button>
+          <button type="button" aria-label="Detener estudio en vivo" onClick={()=>{window.dispatchEvent(new Event("yosseling:voice-stop"));cancelListening();toggleVisionMode();}}><Square size={15}/> <span>Detener</span></button>
+          <div className={studio.status} aria-live="polite"><span data-on={visionStatus.cameraActive}/>{visionStatus.cameraStarting?"Iniciando":visionStatus.cameraActive?"Cámara activa":"Cámara apagada"}</div>
+        </div>,studioControlsDock
+      )}
       <VoiceMode
         onAskVision={visionStatus.cameraActive ? askAboutVision : undefined}
         onStatusChange={setVoiceStatus}
@@ -724,7 +782,13 @@ export function InputBar() {
         {isVisionActive && (
           <LiveVisionPanel
             autoStart
+            dockTarget={studioOpen?visionDock:null}
             onAskReady={registerVisionQuestionHandler}
+            onQuestion={(question)=>{
+              if(useAppStore.getState().isStreaming)return;
+              if(voiceStatus.active)window.dispatchEvent(new CustomEvent<string>('yosseling:vision-question',{detail:question}));
+              else void askAboutVision(question).catch(()=>{});
+            }}
             onStatusChange={setVisionStatus}
             onClose={toggleVisionMode}
           />

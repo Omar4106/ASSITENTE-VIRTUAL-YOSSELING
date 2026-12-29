@@ -1,7 +1,7 @@
 'use client';
 
 import { motion } from 'framer-motion';
-import { Brain, Settings, Zap, MessageSquare } from 'lucide-react';
+import { Brain, Settings, Grid2X2, MessageSquare } from 'lucide-react';
 import { useAppStore } from '@/lib/store';
 import { cn } from '@/lib/utils';
 
@@ -9,7 +9,7 @@ const NAV_ITEMS = [
   { icon: <MessageSquare size={19} />, label: 'Chat', view: 'chats' as const },
   { icon: <Brain size={19} />,         label: 'Memoria', view: 'memory' as const },
   { icon: <Settings size={19} />,      label: 'Config', view: 'settings' as const },
-  { icon: <Zap size={19} />,           label: 'Atajos', view: 'shortcuts' as const },
+  { icon: <Grid2X2 size={19} />,       label: 'Galería', view: 'gallery' as const },
 ];
 
 export function MobileNav() {
@@ -19,6 +19,7 @@ export function MobileNav() {
 
   const handleNav = (view: typeof NAV_ITEMS[number]['view']) => {
     setSidebarView(view);
+    if (view === "chats") window.dispatchEvent(new Event("yosseling:show-chat"));
     setSidebarOpen(true);
   };
 

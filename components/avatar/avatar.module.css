@@ -1,0 +1,295 @@
+.box,
+.launch {
+  position: fixed;
+  z-index: 43;
+  right: clamp(10px, 2vw, 28px);
+  top: calc(72px + env(safe-area-inset-top));
+  color: #fff;
+  box-shadow: 0 10px 38px #08051a57;
+  border: 1px solid #decfff42;
+}
+.launch {
+  overflow: hidden;
+  border-radius: 50%;
+  width: 46px;
+  height: 46px;
+  background: #302743;
+}
+.launch img {
+  width: 100%;
+  height: 100%;
+}
+.box {
+  width: min(var(--avw), calc(100vw - 24px));
+  max-height: calc(100dvh - 16px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 23px;
+  overflow: hidden;
+  background: #171625f5;
+  backdrop-filter: blur(16px);
+  font: 500 13px system-ui;
+  line-height: 1.25;
+}
+.box[data-size="0"] {
+  --avw: 174px;
+}
+.box[data-size="1"] {
+  --avw: 222px;
+}
+.box[data-size="2"] {
+  --avw: 294px;
+}
+.box[data-size="3"] {
+  --avw: 390px;
+}
+.top,
+.bottom,
+.handle,
+.side {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.handle {
+  cursor: move;
+  user-select: none;
+  touch-action: none;
+  gap: 7px;
+  flex: auto;
+  justify-content: flex-start;
+  height: 38px;
+  min-width: 0;
+  padding-left: 12px;
+}
+.handle span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.handle svg {
+  color: #b2a2de;
+  flex-shrink: 0;
+}
+.top {
+  padding-right: 4px;
+}
+.bottom {
+  padding: 6px 8px;
+}
+.box button {
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  color: #f6f0ff;
+  background: transparent;
+}
+.box button:hover {
+  background: #ffffff20;
+}
+.box button:disabled {
+  opacity: 0.36;
+}
+.box button:focus-visible,
+.launch:focus-visible {
+  outline: 2px solid #b0edff;
+  outline-offset: -3px;
+}
+.box .mic {
+  background: #d2bbff;
+  color: #23143e;
+}
+.box .mic:hover {
+  background: #e6d8ff;
+}
+.box .mic[aria-pressed="true"] {
+  color: white;
+  background: #c1465a;
+}
+.stage {
+  height: min(calc(var(--avw) * 1.32), calc(100dvh - 235px));
+  min-height: 88px;
+  position: relative;
+  background: radial-gradient(
+    ellipse at 66% 25%,
+    #ffdec1,
+    #c8a9d7 53%,
+    #8276b1
+  );
+  overflow: hidden;
+}
+.stage canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+}
+.stage canvas:active {
+  cursor: grabbing;
+}
+.side {
+  position: absolute;
+  bottom: 7px;
+  right: 7px;
+  flex-direction: column;
+  gap: 5px;
+}
+.side button {
+  background: #241b38a3;
+  width: 33px;
+  height: 33px;
+}
+.side button:hover {
+  background: #493255;
+}
+.error {
+  padding: 3px 12px 12px;
+  color: #ffd4d7;
+  font-size: 12px;
+  max-height: 78px;
+  overflow: auto;
+}
+@media (max-height: 500px) {
+  .box {
+    top: 8px;
+  }
+  .stage {
+    height: calc(100dvh - 156px);
+  }
+}
+
+/* Integrated Dialogue Intelligence stage: the same 3D engine, no floating overlay. */
+.docked { position:relative; top:auto; right:auto; left:auto; width:100%; height:100%; max-height:none; min-height:0; min-width:0; box-shadow:none; z-index:auto; border-radius:20px; background:linear-gradient(180deg,#23152e,#120d20); border:1px solid #c498fb30; backdrop-filter:none; }
+.docked .top { height:38px; flex-shrink:0; padding-inline:10px 6px; }
+.docked .handle { cursor:default; padding-left:7px; font-size:14px; }
+.presenceDot { height:8px; width:8px; flex-shrink:0; border-radius:50%; background:#a394bb; }
+.presenceDot[data-active=true] { background:#5bedaa; box-shadow:0 0 12px #5bedaa60; }
+.docked .stage { flex:1; height:auto; min-height:0; background:radial-gradient(ellipse at 54% 36%,#bc7a85 0%,#754969 33%,#342139 64%,#1b142b 89%); isolation:isolate; }
+.docked .stage::after { content:''; position:absolute; inset:auto 0 0; height:25%; background:linear-gradient(transparent,#1b1228cc); pointer-events:none; z-index:1; }
+.docked .stage img { object-fit:contain !important; }
+.docked[data-size="3"] .stage canvas { transform:scale(1.13); transform-origin:50% 43%; }
+.docked .side { z-index:3; bottom:10px; right:8px; }
+.docked .side button { background:#1c1429ad; border:1px solid #e3b6ff22; }
+.docked .bottom { justify-content:center; gap:7px; flex-shrink:0; padding:4px 6px 7px; border-top:1px solid #c299f41b; }
+.docked .bottom button { width:31px;height:31px; }
+.waveform { --voice-level:.45; position:absolute; z-index:2; pointer-events:none; bottom:10px; left:50%; transform:translateX(-50%); display:flex; align-items:center; justify-content:center; gap:4px; height:30px; max-width:65%; }
+.waveform i { display:block; width:4px; border-radius:10px; flex-shrink:0; background:linear-gradient(#e0aaff,#a968f7); opacity:.75; transform:scaleY(.22); }
+.waveform[data-active=true] i { animation:voiceBars .7s ease-in-out infinite alternate; opacity:.95; }
+@keyframes voiceBars { from{transform:scaleY(.25)} to{transform:scaleY(calc(.42 + var(--voice-level)))} }
+.voiceToolbar { flex-shrink:0; display:grid; grid-template-columns:44px 66px 44px; justify-content:center; justify-items:center; align-items:center; gap:7px 16px; padding:10px 8px 5px; }
+.docked button.secondary { width:42px; height:42px; border:1px solid #ba89f75a; background:#30223f; border-radius:13px; }
+.docked button.voiceMic { width:61px; height:61px; border:2px solid #d8b3ff; background:linear-gradient(145deg,#a678f6,#7756d9); box-shadow:0 0 0 4px #9564ed24,0 0 18px #b87bfa42; color:white; border-radius:50%; }
+.docked button.voiceMic[aria-pressed=true] { background:linear-gradient(145deg,#b687f8,#825bec); box-shadow:0 0 0 4px #bd8cf53b,0 0 24px #db9aff68; }
+.voiceLabel { grid-column:1/-1; color:#f3eafa; font-size:13px; display:flex; align-items:center; gap:6px; font-weight:600; }
+.voiceLabel span { background:#a698b8; width:8px; height:8px; border-radius:50%; }
+.voiceLabel span[data-active=true] { background:#5ce8a8; }
+@container (max-width:740px) {
+ .docked { border-radius:16px; }
+ .docked .top { height:28px; }
+ .docked .handle { height:28px; font-size:12px; }
+ .docked .top button { width:28px;height:28px; }
+ .docked .voiceToolbar { grid-template-columns:32px 45px 32px auto; padding:4px 7px; gap:7px; justify-content:center; }
+ .docked button.voiceMic { width:43px;height:43px; }
+ .docked button.voiceMic svg { width:19px; }
+ .docked button.secondary { width:32px;height:32px; }
+ .docked button.secondary svg { width:16px; }
+ .voiceLabel { grid-column:4; font-size:11px; max-width:107px; white-space:nowrap; overflow:hidden; }
+ .docked .bottom { border-top:none; padding:0 6px 2px; gap:5px; }
+ .docked .bottom button { height:24px;width:25px; }
+ .docked .bottom svg { width:14px; }
+ .docked .side { right:5px;bottom:5px;gap:3px; }
+ .docked .side button { width:25px;height:25px; }
+ .docked .side svg { width:12px; }
+ .waveform { bottom:3px; gap:3px; height:20px; }
+ .waveform i { width:3px; }
+}
+@media (prefers-reduced-motion:reduce) { .waveform[data-active=true] i { animation:none; transform:scaleY(.65); } }
+
+/* Escena inteligente: natural, softly curved stage independent of the chat layout. */
+.docked { border:0; border-radius:25px; background:radial-gradient(ellipse at 38% 18%,#4b285d55,transparent 60%),linear-gradient(145deg,#20152d,#110d20); box-shadow:inset 0 0 0 1px #e1b2fd24,0 8px 26px #07050f2d; }
+.docked .top { padding:4px 12px; height:42px; }
+ .voiceLanguage {font-size:9px;letter-spacing:.12em;color:#c9abe6;margin-left:5px;}
+.sceneBody { flex:1; min-height:0; display:flex; flex-direction:column; margin:4px 10px 0; gap:8px; }
+.sceneBody[data-visual=true] { display:grid; grid-template-columns:minmax(0,1.18fr) minmax(0,1fr); align-items:stretch; }
+.docked .stage { border-radius:27px; min-width:0; background:radial-gradient(ellipse at 48% 42%,#c48f9a 0%,#825674 36%,#422747 65%,#25162e 87%); box-shadow:inset 0 0 28px #170c2480; }
+.docked .stage::before { content:''; position:absolute; border-radius:50%; width:82%; aspect-ratio:1; left:9%; top:12%; border:1px solid #ebccfb24; box-shadow:0 0 37px #c896e01a; pointer-events:none; }
+.visualCard { min-width:0; overflow:hidden; align-self:center; border-radius:19px; border:1px solid #bd9de84a; padding:9px; background:linear-gradient(145deg,#412a55b8,#22152de8); box-shadow:0 4px 20px #0d071c60; }
+.visualKicker { display:block; color:#e0b9fc; font-size:9px; letter-spacing:.11em; font-weight:700; margin:1px 0 7px; }
+.visualCard a { display:block; border-radius:12px; overflow:hidden; background:#160e26; }
+.visualCard img { display:block; width:100%; max-height:240px; aspect-ratio:4/3; object-fit:contain; }
+.visualCard p { margin:7px 0 1px; font-size:11px; line-height:1.35; color:#f3eaff; overflow-wrap:anywhere; }
+.visualCard p span { color:#d5aefb; }
+.visualLoading { color:#dbc7f1; font-size:11px; min-height:86px; display:flex; flex-direction:column; justify-content:center; align-items:center; gap:10px; text-align:center; }
+.visualLoading span { width:24px;height:24px;border:2px solid #dcc4ff40;border-top-color:#dcc4ff;border-radius:50%;animation:sceneSpin 1s linear infinite; }
+@keyframes sceneSpin {to{transform:rotate(360deg)}}
+.sceneCaption { flex-shrink:0; min-width:0; display:flex; flex-direction:column; align-items:center; margin:8px 12px 0; padding:8px 10px; gap:3px; border-radius:14px; background:#160f23b0; border:1px solid #d5aaff20; text-align:center; }
+.sceneCaption span { color:#fff3fd;font-size:13px;font-weight:600;line-height:1.3;max-width:100%;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden; }
+.sceneCaption small { color:#c8b0db;font-size:10px; }
+.docked .exampleButton { width:auto;height:auto; align-self:center; padding:6px 12px; margin:5px 0 0; border-radius:11px; border:1px solid #d4aafa4a; color:#dcc2ff; font-size:11px; background:#392648; }
+.docked .voiceToolbar { padding-top:7px; }
+@container (max-width:740px) {
+ .docked .top {height:25px;padding:0 9px;}
+ .sceneBody {margin:3px 7px 0;gap:5px;}
+ .sceneBody[data-visual=true] {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;}
+ .docked .stage {border-radius:20px;}
+ .visualCard {display:grid;grid-template-columns:72px minmax(0,1fr);grid-template-rows:auto 1fr;gap:2px 9px;align-self:stretch;padding:5px 8px;border-radius:12px;}
+ .visualCard a {grid-row:1/3;grid-column:1;}
+ .visualCard img {height:45px;width:100%;aspect-ratio:unset;}
+ .visualKicker {grid-column:2;grid-row:1;font-size:8px;margin:0;}
+ .visualCard p {grid-column:2;grid-row:2;margin:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:10px;}
+ .visualLoading {grid-column:1/-1;min-height:22px;flex-direction:row;font-size:10px;}
+ .visualLoading span {width:14px;height:14px;}
+ .sceneCaption {margin:4px 7px 0;padding:4px 7px;gap:1px;min-height:26px;}
+ .sceneCaption span {font-size:11px;-webkit-line-clamp:1;}
+ .sceneCaption small {display:none;}
+ .docked .exampleButton {font-size:10px;padding:3px 10px;margin:3px 0 0;}
+ .docked .voiceToolbar {padding:3px 7px;}
+}
+@media (prefers-reduced-motion:reduce){.visualLoading span{animation:none;}}
+
+
+/* The stage retains its cinematic lighting; surrounding controls follow the chosen theme. */
+:global(html.light) .docked { color:#302143; background:linear-gradient(145deg,#f6edff,#fff); box-shadow:inset 0 0 0 1px #d9c9eb,0 5px 22px #5a397216; }
+:global(html.light) .docked .top button, :global(html.light) .docked .bottom button { color:#694298; }
+:global(html.light) .docked .top button:hover, :global(html.light) .docked .bottom button:hover {background:#e6d8f6;}
+:global(html.light) .voiceLanguage {color:#755496;}
+:global(html.light) .sceneCaption {background:#f0e7fa;border-color:#e0d2ef;}
+:global(html.light) .sceneCaption span {color:#38254e;}
+:global(html.light) .sceneCaption small {color:#6e538b;}
+:global(html.light) .docked button.secondary {color:#67459a;background:#eee3fa;border-color:#d5bfe9;}
+:global(html.light) .voiceLabel {color:#513969;}
+:global(html.light) .docked .bottom {border-color:#ddcbed;}
+:global(html.light) .docked .exampleButton {background:#eee3fa;color:#67459a;border-color:#d5bfe9;}
+:global(html.light) .visualCard {background:#f3eafa;border-color:#ddcbed;box-shadow:none;}
+:global(html.light) .visualCard p, :global(html.light) .visualCard p span, :global(html.light) .visualKicker, :global(html.light) .visualLoading {color:#5c3d82;}
+
+/* A staggered visual constellation: no enclosing card, each image floats independently. */
+.sceneBody[data-visual=true] {grid-template-columns:minmax(0,1.14fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:5px;}
+.floatingVisuals {position:relative;min-width:0;min-height:0;align-self:stretch;overflow:visible;isolation:isolate;}
+.floatingTile {position:absolute;width:82%;height:42%;z-index:1;transition:transform .18s ease,z-index .18s;transform-origin:center;filter:drop-shadow(0 7px 10px #0e071d80);}
+.floatingTile[data-index="0"] {top:4%;left:2%;transform:rotate(-4deg);}
+.floatingTile[data-index="1"] {bottom:7%;right:2%;transform:rotate(4deg);}
+.floatingVisuals[data-count="3"] .floatingTile {height:32%;width:79%;}
+.floatingVisuals[data-count="3"] .floatingTile[data-index="0"] {top:1%;left:0;}
+.floatingVisuals[data-count="3"] .floatingTile[data-index="1"] {top:34%;bottom:auto;right:1%;}
+.floatingVisuals[data-count="3"] .floatingTile[data-index="2"] {bottom:1%;left:0;transform:rotate(-3deg);}
+.docked button.floatImage,.docked button.floatPlaceholder {width:100%;height:100%;border-radius:15px;overflow:hidden;border:1px solid #e2b5ff60;background:#292039;color:#e7d6ff;}
+.docked button.floatImage {padding:0;background:#21172c;}
+.floatImage img {width:100%;height:100%;display:block;object-fit:cover;}
+.docked button.floatPlaceholder {font-size:10px;padding:6px;text-align:center;opacity:.8;}
+.floatingTile:hover,.floatingTile:focus-within,.floatingTile[data-enlarged=true]{z-index:5;transform:scale(1.14) rotate(0);}
+.floatDownload {position:absolute;bottom:6px;right:6px;font-size:10px;padding:5px 7px;border-radius:8px;background:#20152de8;color:#fff;box-shadow:0 2px 8px #0006;}
+@container (max-width:740px){
+ .sceneBody[data-visual=true]{grid-template-columns:minmax(0,1.28fr) minmax(90px,.72fr);grid-template-rows:minmax(0,1fr);}
+ .floatingTile{width:86%;height:42%;}
+ .floatingVisuals[data-count="3"] .floatingTile{width:83%;height:31%;}
+ .docked button.floatImage,.docked button.floatPlaceholder{border-radius:10px;}
+ .floatingTile:hover,.floatingTile:focus-within,.floatingTile[data-enlarged=true]{transform:scale(1.09);}
+}
+@media (prefers-reduced-motion:reduce){.floatingTile{transition:none;}}

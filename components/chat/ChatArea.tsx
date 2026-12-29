@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  ArrowDown, Search, Loader2, Globe,
+  ArrowDown, Search, Loader2, Globe, MessageSquare, Mic, AudioLines,
 } from 'lucide-react';
 import { useAppStore, useActiveChat } from '@/lib/store';
 import { Welcome } from './Welcome';
@@ -17,10 +17,13 @@ import { VoicePlayer } from './VoicePlayer';
 import { useAppStore as useAppStoreForSettings } from '@/lib/store';
 import { TaskBar } from '@/components/agent/TaskCenter';
 import { AgentPanel } from '@/components/agent/AgentPanel';
+import dialogue from './dialogue.module.css';
+import studio from './studio.module.css';
+import { ContextActions } from './ContextActions';
 
 const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1];
 
-export function ChatArea() {
+export function ChatArea({ active = true }: { active?: boolean }) {
   const { activeChatId, isStreaming, searchEngine, setIsWebExplorerOpen } = useAppStore(useShallow(state => ({
     activeChatId: state.activeChatId,
     isStreaming: state.isStreaming,
@@ -29,9 +32,23 @@ export function ChatArea() {
   })));
   const activeChat = useActiveChat();
   const { speak, stopSpeaking, pauseSpeaking, resumeSpeaking, seek, skipBy, toggleMute, isMuted, voiceState } = useVoice();
+  useEffect(() => {
+    if (!active) stopSpeaking();
+  }, [active, stopSpeaking]);
   const { processFiles, isProcessing, processingName } = useFileUpload();
   const personality = useAppStoreForSettings(s => s.settings.personality);
   const readMessage = useCallback((text:string) => speak(text,personality),[speak,personality]);
+  const [dialogueOpen, setDialogueOpen] = useState(false);
+  const [avatarDock, setAvatarDock] = useState<HTMLDivElement | null>(null);
+  const [visionDock,setVisionDock]=useState<HTMLDivElement|null>(null);
+  const [studioControlsDock,setStudioControlsDock]=useState<HTMLDivElement|null>(null);
+  const [visionOpen,setVisionOpen]=useState(false);
+  const studioOpen=dialogueOpen&&visionOpen&&active;
+  const [contextDock, setContextDock] = useState<HTMLDivElement | null>(null);
+  const changeDialogue = useCallback((open: boolean) => {
+    setDialogueOpen(open);
+    if (!open) window.dispatchEvent(new Event('yosseling:voice-stop'));
+  }, []);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [showScrollDown, setShowScrollDown] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -93,7 +110,7 @@ export function ChatArea() {
 
   return (
     <div
-      className="relative flex flex-col h-full overflow-hidden"
+      className={dialogue.root}
       onDragOver={event => { event.preventDefault(); setIsDraggingFiles(true); }}
       onDragLeave={event => { if (event.currentTarget === event.target) setIsDraggingFiles(false); }}
       onDrop={handleDrop}
@@ -124,16 +141,37 @@ export function ChatArea() {
           </motion.div>
         )}
       </AnimatePresence>
+      <div className={dialogue.modeBar} data-scene={dialogueOpen}>
+        <div className={dialogue.switcher} role="group" aria-label="Modo de conversación">
+          <button type="button" aria-pressed={!dialogueOpen} onClick={() => { if (dialogueOpen) changeDialogue(false); }}><MessageSquare size={15}/> Chat</button>
+          <button type="button" aria-pressed={dialogueOpen} onClick={() => changeDialogue(true)}><Mic size={16}/> Voz</button>
+        </div>
+        {dialogueOpen && <ContextActions chat={activeChat} isStreaming={isStreaming} dock={contextDock} onSpeak={readMessage}/> }
+      </div>
+      <div className={dialogue.layout+" "+studio.layout} data-dialogue={dialogueOpen} data-studio={studioOpen}>
+        <div className={dialogue.chatColumn}>
+      {dialogueOpen && (
+        <div className={dialogue.intro}>
+          <div className={dialogue.introIcon}><AudioLines size={21}/></div>
+          <div><h2>{studioOpen?"Estudio en vivo":"Escena inteligente"}</h2><p>{studioOpen?"Conversa y muestra lo que ves, sin salir del chat.":"Conversa de forma natural con Yosseling."}</p></div>
+        </div>
+      )}
       {/* Messages area */}
       <div className="relative flex-1 min-h-0">
       <div ref={containerRef} className="h-full overflow-y-auto">
+        <div ref={setContextDock}/>
         <AnimatePresence mode="wait">
           {!hasMessages ? (
             <motion.div
               key="welcome"
               className="welcome-wrap"
             >
-              <Welcome />
+              {dialogueOpen ? (
+                <div className={dialogue.empty}>
+                  <Image src="/yosseling-retrato.png" alt="" width={38} height={38}/>
+                  <div><strong>Yosseling</strong><p>Hola. Puedes escribirme o tocar el micrófono para comenzar a conversar.</p></div>
+                </div>
+              ) : <Welcome />}
             </motion.div>
           ) : (
             <motion.div
@@ -243,11 +281,12 @@ export function ChatArea() {
       <TaskBar />
 
       {/* Input */}
-      <InputBar />
+      <InputBar active={active} dialogueOpen={dialogueOpen} onDialogueOpenChange={changeDialogue} avatarDock={avatarDock} visionDock={visionDock} studioControlsDock={studioControlsDock} onVisionOpenChange={setVisionOpen} onToggleVolume={toggleMute} isMuted={isMuted} />
 
-      {/* Floating voice player */}
+      {/* Preserve the voice player, but keep it inside the chat while in dialogue mode. */}
       <VoicePlayer
         voiceState={voiceState}
+        inline={dialogueOpen}
         onSeek={seek}
         onSkip={skipBy}
         onTogglePlay={() => voiceState.isPaused ? resumeSpeaking() : pauseSpeaking()}
@@ -255,6 +294,11 @@ export function ChatArea() {
         onStop={stopSpeaking}
         isMuted={isMuted}
       />
+        </div>
+        <div ref={setAvatarDock} className={dialogue.avatarDock+" "+studio.avatarDock} aria-hidden={!dialogueOpen}/>
+        <div ref={setVisionDock} className={studio.visionDock} aria-hidden={!studioOpen}/>
+        <div ref={setStudioControlsDock} className={studio.controlsDock} aria-hidden={!studioOpen}/>
+      </div>
     </div>
   );
 }
