@@ -57,7 +57,7 @@ export async function POST(req: NextRequest) {
           headers: { Authorization: `Bearer ${freeLlm.apiKey}` },
           body: gatewayForm,
           redirect: 'error',
-          signal: AbortSignal.any([req.signal, AbortSignal.timeout(hostedFallback ? 12_000 : 24_000)]),
+          signal: AbortSignal.any([req.signal, AbortSignal.timeout(hostedFallback ? (freeLlm.baseUrl.endsWith('/api/relay/gateway/v1') ? 23_000 : 12_000) : 24_000)]),
         });
 
         if (response.ok) {

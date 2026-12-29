@@ -57,6 +57,18 @@ export function allowsHostedGuestTool(pathname:string, method:string, env:Record
   const path=pathname.replace(/\/$/,'');
   return Object.hasOwn(hostedAssistantMethods,path) && hostedAssistantMethods[path] === method;
 }
+// The relay is a server-to-server carve-out only: exact POST paths. Each handler
+// independently enforces a dedicated constant-time bearer secret before touching storage.
+export function isRelayMachineRequest(pathname:string,method:string){
+  if(method!=='POST')return false;
+  return [
+    '/api/relay/worker',
+    '/api/relay/gateway/v1/chat/completions',
+    '/api/relay/gateway/v1/images/generations',
+    '/api/relay/gateway/v1/audio/speech',
+    '/api/relay/gateway/v1/audio/transcriptions',
+  ].includes(pathname);
+}
 export function checkApiRequest(request: Request, origin: string) {
   const { pathname } = new URL(request.url);
   if (pathname === '/api/test-env' && process.env.NODE_ENV !== 'development') {

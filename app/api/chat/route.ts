@@ -497,7 +497,7 @@ export async function POST(req: NextRequest) {
           provider:target.provider,
           temperature: typeof temperature === 'number' && Number.isFinite(temperature) ? temperature : undefined,
           signal: req.signal,
-          timeoutMs: hostedFallback ? Math.min(target.provider ? 14_000 : 9_000, Math.max(1000,deadline-Date.now())) : undefined,
+          timeoutMs: hostedFallback ? Math.min(target.provider ? 14_000 : target.config.baseUrl.endsWith('/api/relay/gateway/v1') ? 24_000 : 9_000, Math.max(1000,deadline-Date.now())) : undefined,
         });
       };
       let gateway = await requestModel();

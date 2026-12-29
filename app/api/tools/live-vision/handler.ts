@@ -108,7 +108,7 @@ export async function POST(request: NextRequest) {
             max_tokens: 700,
           }),
           redirect: 'error',
-          signal: AbortSignal.any([request.signal, AbortSignal.timeout(hostedFallback ? 9_000 : PROVIDER_TIMEOUT_MS)]),
+          signal: AbortSignal.any([request.signal, AbortSignal.timeout(hostedFallback ? (freeLlm.baseUrl.endsWith('/api/relay/gateway/v1') ? 23_000 : 9_000) : PROVIDER_TIMEOUT_MS)]),
         });
 
         if (response.ok) {

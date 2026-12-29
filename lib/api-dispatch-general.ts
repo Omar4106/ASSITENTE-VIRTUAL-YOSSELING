@@ -1,6 +1,11 @@
 import type { ApiRouteSpec } from './api-dispatch-core';
 
 export const generalApiRoutes: readonly ApiRouteSpec[] = [
+  { pattern:["relay","worker"],handlers:{POST:async request=>(await import('@/app/api/relay/handler')).POST(request)} },
+  { pattern:["relay","gateway","v1","chat","completions"],handlers:{POST:async request=>(await import('@/app/api/relay/handler')).POST(request)} },
+  { pattern:["relay","gateway","v1","images","generations"],handlers:{POST:async request=>(await import('@/app/api/relay/handler')).POST(request)} },
+  { pattern:["relay","gateway","v1","audio","speech"],handlers:{POST:async request=>(await import('@/app/api/relay/handler')).POST(request)} },
+  { pattern:["relay","gateway","v1","audio","transcriptions"],handlers:{POST:async request=>(await import('@/app/api/relay/handler')).POST(request)} },
   { pattern: ["agent"], handlers: {
     POST: async (request) => (await import('@/app/api/agent/handler')).POST(request),
   } },
