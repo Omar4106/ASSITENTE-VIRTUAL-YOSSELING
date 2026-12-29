@@ -29,16 +29,25 @@ export async function POST(request:NextRequest) {
   const deadline=Date.now()+110_000;
   try {
     let response:Response|null=null;
+    const localRelay = Boolean(config?.baseUrl.includes('/api/relay/gateway/v1')) &&
+      process.env.VERCEL_ENV === 'production' && process.env.YOSSELING_ALLOW_CLOUD_FALLBACK === '1';
+    let provider='freellmapi',modelId=localRelay && body.quality===undefined ? 'auto' : plan.model;
     if(config) {
       try {
-        response=await fetch(`${config.baseUrl}/images/generations`,{method:'POST',headers:{Authorization:`Bearer ${config.apiKey}`,'Content-Type':'application/json'},body:JSON.stringify({model:plan.model,prompt:optimized.prompt,n:1,size:plan.size}),redirect:'error',signal:AbortSignal.any([request.signal,AbortSignal.timeout(105_000)])});
+        response=await fetch(`${config.baseUrl}/images/generations`,{method:'POST',headers:{Authorization:`Bearer ${config.apiKey}`,'Content-Type':'application/json'},body:JSON.stringify({model:modelId,prompt:optimized.prompt,n:1,size:plan.size}),redirect:'error',signal:AbortSignal.any([request.signal,AbortSignal.timeout(105_000)])});
       } catch (error) {
         // Only a definitely failed connection (not a timed-out response after submission) is safe to retry.
         const cause=error instanceof Error?error.cause as {code?:string}|undefined:undefined;
         if(!cloudKey || !cause || !['ENOTFOUND','EAI_AGAIN','ECONNREFUSED','UND_ERR_CONNECT_TIMEOUT'].includes(cause.code||''))throw error;
       }
     }
-    let provider='freellmapi',modelId=plan.model;
+    // A definitive model rate rejection means generation did not start. The owner
+    // authorized automatic routing within FreeLLMAPI; retry once, never on ambiguous failures.
+    if (config && localRelay && response?.status===429 && modelId!=='auto' && !request.signal.aborted && deadline-Date.now()>15_000) {
+      void response.body?.cancel().catch(()=>undefined);
+      modelId='auto';
+      response=await fetch(`${config.baseUrl}/images/generations`,{method:'POST',headers:{Authorization:`Bearer ${config.apiKey}`,'Content-Type':'application/json'},body:JSON.stringify({model:modelId,prompt:optimized.prompt,n:1,size:plan.size,response_format:'b64_json'}),redirect:'error',signal:AbortSignal.any([request.signal,AbortSignal.timeout(Math.min(95_000,Math.max(1000,deadline-Date.now())))])});
+    }
     // Only explicit upstream unavailability: never retry after an unknown/timeout, successful request, auth or rate-limit rejection.
     if ((!response || [404,502,503,530].includes(response.status)) && cloudKey && !request.signal.aborted && deadline-Date.now()>15_000) {
       void response?.body?.cancel().catch(()=>undefined);

@@ -287,6 +287,8 @@ function buildPcmWav(fmt: Omit<PcmWavInfo, 'data'>, data: Buffer): Buffer {
 function resolveFreeLlmVoices(language: 'es' | 'en'): string[] {
   const generic = getEnvVar('FREELLMAPI_TTS_VOICE')?.trim();
   if (language === 'es') {
+    // Verified: automatic gateway routing with a Spanish neural voice transcribes correctly.
+    if (getEnvVar('FREELLMAPI_TTS_MODEL_ES')?.trim() === 'auto') return ['es-MX-DaliaNeural'];
     const preferred = (getEnvVar('FREELLMAPI_TTS_VOICE_ES') || '').toLowerCase().trim();
     const supported = ['carina','celeste','diana','aquila','selena','estrella'];
     return [supported.includes(preferred) ? preferred : 'celeste'];
@@ -356,7 +358,8 @@ async function synthesizeWithFreeLlmApi(
   if (chunks.length === 0) return null;
 
   const voices = [resolveFreeLlmVoices(language)[0]];
-  const deadline = Date.now() + (process.env.VERCEL_ENV === 'production' && process.env.YOSSELING_ALLOW_CLOUD_FALLBACK === '1' ? 13_000 : FREELMAPI_TTS_BUDGET_MS);
+  const usingRelay = config.baseUrl.includes('/api/relay/gateway/v1');
+  const deadline = Date.now() + (usingRelay ? 30_000 : process.env.VERCEL_ENV === 'production' && process.env.YOSSELING_ALLOW_CLOUD_FALLBACK === '1' ? 13_000 : FREELMAPI_TTS_BUDGET_MS);
   const buffers: Array<Buffer | null> = new Array(chunks.length).fill(null);
   let cursor = 0;
   let failed = false;
@@ -373,7 +376,7 @@ async function synthesizeWithFreeLlmApi(
           getEnvVar(language==='es'?'FREELLMAPI_TTS_MODEL_ES':'FREELLMAPI_TTS_MODEL_EN') || (language==='es'?'@cf/deepgram/aura-2-es':'@cf/deepgram/aura-2-en'),
           chunk,
           voice,
-          Math.min(FREELMAPI_TTS_CHUNK_TIMEOUT_MS, remaining),
+          Math.min(usingRelay ? 24_000 : FREELMAPI_TTS_CHUNK_TIMEOUT_MS, remaining),
         );
       } catch (voiceError) {
         lastError = voiceError;

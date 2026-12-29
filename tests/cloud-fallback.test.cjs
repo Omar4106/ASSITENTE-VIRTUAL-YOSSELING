@@ -110,3 +110,10 @@ test('vision analyzes locally first then tries configured cloud only on authoriz
   if(expected===200){assert.equal((await r.json()).analysis,'Veo una foto');assert.equal(calls[1].url,'https://api.groq.com/openai/v1/chat/completions');assert.equal(calls[1].opts.redirect,'error');}
  }
 });
+test('local relay image routing retries one explicit 429 with automatic model, not another provider',async()=>{
+ const gateway={...config,baseUrl:'https://example.test/api/relay/gateway/v1'};
+ const png=Buffer.alloc(24);Buffer.from([137,80,78,71,13,10,26,10]).copy(png);png.write('IHDR',12);
+ const a=image({gateway,settings:env(),fetcher:(_url,opts)=>JSON.parse(opts.body).model==='auto'?Response.json({data:[{b64_json:png.toString('base64')}]}):new Response('model rate',{status:429})});
+ const r=await a.post({prompt:'sample image',quality:'fast'});assert.equal(r.status,200);assert.equal(a.calls.length,2);assert.equal(JSON.parse(a.calls[1].opts.body).model,'auto');
+ assert(a.calls.every(call=>call.url.startsWith(gateway.baseUrl)));
+});
