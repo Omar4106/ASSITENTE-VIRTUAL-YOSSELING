@@ -8,14 +8,16 @@ import { isTodayProject } from '@/lib/project-shortcuts';
 import { useAppStore } from '@/lib/store';
 import { listSceneVisuals, subscribeSceneVisual, type SavedSceneVisual } from '@/components/avatar/scene-visual';
 import type { WorkspaceFile } from '@/types';
+import { listCanvasCreations, subscribeCanvasCreations, openAdvancedCanvas, downloadCanvasCreation, deleteCanvasCreation, type CanvasCreation } from '@/lib/canvas-creations';
+import { Box, Trash2 } from 'lucide-react';
 
-type CreationType = "document" | "image" | "audio" | "video";
-type Creation = { id:string; name:string; type:CreationType; createdAt:number; url?:string; file?:WorkspaceFile; chatId?:string; detail?:string };
+type CreationType = "document" | "image" | "audio" | "video" | "model";
+type Creation = { id:string; name:string; type:CreationType; createdAt:number; url?:string; file?:WorkspaceFile; chatId?:string; detail?:string; canvas?:CanvasCreation };
 const FILTERS = [
   { id:"all", label:"Todos" }, { id:"project", label:"Proyectos" }, { id:"document", label:"Documentos" }, { id:"image", label:"Imágenes" },
-  { id:"audio", label:"Audios" }, { id:"video", label:"Videos" },
+  { id:"audio", label:"Audios" }, { id:"video", label:"Videos" }, { id:"model", label:"Modelos 2D/3D" },
 ] as const;
-function validMediaUrl(url:unknown,type:CreationType): url is string {
+function validMediaUrl(url:unknown,type:Exclude<CreationType,"model">): url is string {
   if(typeof url!=="string" || !url) return false;
   if(/^\/api\/media-proxy[?/]/.test(url)) return true;
   if(type==="image" && /^data:image\/(?:png|jpeg|jpg|webp|gif|avif);base64,/i.test(url)) return true;
@@ -24,7 +26,7 @@ function validMediaUrl(url:unknown,type:CreationType): url is string {
   if(type==="document" && /^data:(?:application\/(?:pdf|octet-stream|msword|vnd\.[a-z0-9.]+)|text\/(?:plain|csv|markdown))(?:;charset=[a-z0-9-]+)?;base64,/i.test(url)) return true;
   try { const parsed=new URL(url);return parsed.protocol==="https:" && !parsed.username && !parsed.password; } catch {return false;}
 }
-function fileExtension(url:string,type:CreationType) {
+function fileExtension(url:string,type:Exclude<CreationType,"model">) {
   const mime=url.match(/^data:([^;,]+)/i)?.[1]?.toLowerCase();
   const known:Record<string,string>={"image/jpeg":"jpg","image/png":"png","image/webp":"webp","audio/mpeg":"mp3","audio/mp3":"mp3","audio/wav":"wav","audio/x-wav":"wav","audio/ogg":"ogg","audio/webm":"webm","audio/mp4":"m4a","video/mp4":"mp4","video/webm":"webm","video/quicktime":"mov"};
   if(mime && known[mime])return known[mime];
@@ -37,7 +39,7 @@ function workspaceKind(file:WorkspaceFile){
   return ext?.toUpperCase();
 }
 function openMedia(item:Creation){
-  if(!item.url || !validMediaUrl(item.url,item.type))return;
+  if(item.type==="model" || !item.url || !validMediaUrl(item.url,item.type))return;
   const a=document.createElement("a");
   a.href=item.url;a.rel="noopener noreferrer";
   if(item.url.startsWith("data:") || item.url.startsWith("/")) a.download=item.name;
@@ -49,6 +51,10 @@ export function GalleryPanel() {
   const { prefs: shortcutPrefs, day, change: changeShortcut } = useProjectShortcuts();
   const chats = useAppStore((state) => state.chats);
   const workspaceFiles = useAppStore((state) => state.workspaceFiles);
+  const owner=useAppStore(s=>s.authUser?.id)||"guest";
+  const [canvasItems,setCanvasItems]=useState<CanvasCreation[]>([]);
+  const [canvasError,setCanvasError]=useState("");
+  useEffect(()=>{let active=true,revision=0;setCanvasItems([]);setCanvasError("");const refresh=()=>{const current=++revision;void listCanvasCreations(owner).then(items=>{if(active&&current===revision)setCanvasItems(items)}).catch(()=>{if(active&&current===revision)setCanvasError("No se pudo cargar la galería local de modelos.")})};refresh();const off=subscribeCanvasCreations(refresh);return ()=>{active=false;off()};},[owner]);
   const [sceneVisuals,setSceneVisuals] = useState<SavedSceneVisual[]>([]);
   const [filter,setFilter] = useState<(typeof FILTERS)[number]["id"]>("all");
   useEffect(()=>{
@@ -96,9 +102,12 @@ export function GalleryPanel() {
       const name=file.artifactKind ? stem+"."+kind.toLowerCase():source;
       results.push({id:"workspace:"+file.id,name,type:"document",createdAt:file.updatedAt,file,chatId:file.chatId,detail:kind+" · Canvas"});
     }
+    for(const saved of canvasItems){if(saved.owner!==owner)continue;results.push({id:"canvas:"+saved.id,name:saved.format==="project"?saved.title:saved.name,type:"model",createdAt:saved.createdAt,canvas:saved,detail:saved.format==="project"?"Proyecto editable · Canvas dual":saved.format.toUpperCase()+" · Canvas dual"});}
     return results.sort((a,b)=>b.createdAt-a.createdAt);
-  }, [chats,workspaceFiles,sceneVisuals]);
-  const filteredItems=filter==="all"?items:items.filter(item=>filter==="project"?Boolean(item.file):item.type===filter);
+  }, [chats,workspaceFiles,sceneVisuals,canvasItems,owner]);
+  const filteredItems=filter==="all"?items:items.filter(item=>filter==="project"?Boolean(item.file||item.canvas?.format==="project"):item.type===filter);
+  const handleCanvas=(saved:CanvasCreation)=>{setCanvasError("");if(saved.format==="project"){openAdvancedCanvas(saved.id);}else void downloadCanvasCreation(owner,saved.id).catch(e=>setCanvasError(e instanceof Error?e.message:"No se pudo descargar."));};
+  const removeCanvas=(saved:CanvasCreation)=>{if(window.confirm("¿Eliminar esta creación local?"))void deleteCanvasCreation(owner,saved.id).catch(e=>setCanvasError(e instanceof Error?e.message:"No se pudo eliminar."));};
   const openDocument=(file:WorkspaceFile)=>{
     const state=useAppStore.getState();
     const linked=state.chats.find(chat=>chat.workspaceFileId===file.id || chat.id===file.chatId);
@@ -127,6 +136,7 @@ export function GalleryPanel() {
       <div className="border-b border-white/[0.06] px-4 py-3">
         <h2 className="text-sm font-semibold text-white">Galería / Mis Creaciones</h2>
         <p className="mt-0.5 text-xs text-white/50">Tus archivos y conversaciones guardadas</p>
+        {canvasError&&<p role="alert" className="mt-1 text-xs text-red-300">{canvasError}</p>}
       </div>
       <div className="grid shrink-0 grid-cols-3 gap-1.5 px-3 py-3" role="group" aria-label="Secciones de galería">
         {tabs.map(({id,label,count,icon:Icon})=>(
@@ -159,7 +169,7 @@ export function GalleryPanel() {
         <div role="group" aria-label="Filtrar creaciones" className="flex shrink-0 flex-wrap gap-1.5 px-3 pb-3">
           {FILTERS.map(({id,label})=>(
             <button type="button" key={id} aria-pressed={filter===id} onClick={()=>setFilter(id)}
-              className={cn("rounded-lg border px-2 py-1.5 text-[10px] font-medium",filter===id?"border-purple-400/35 bg-purple-500/20 text-purple-100":"border-white/10 bg-white/5 text-white/65 hover:bg-white/10")}>{label} <span className="opacity-70">{id==="all"?items.length:items.filter(item=>id==="project"?Boolean(item.file):item.type===id).length}</span></button>
+              className={cn("rounded-lg border px-2 py-1.5 text-[10px] font-medium",filter===id?"border-purple-400/35 bg-purple-500/20 text-purple-100":"border-white/10 bg-white/5 text-white/65 hover:bg-white/10")}>{label} <span className="opacity-70">{id==="all"?items.length:items.filter(item=>id==="project"?Boolean(item.file||item.canvas?.format==="project"):item.type===id).length}</span></button>
           ))}
         </div>
         {filteredItems.length === 0 ? (
@@ -179,7 +189,7 @@ export function GalleryPanel() {
                 <video src={item.url} controls preload="none" playsInline aria-label={item.name} className="aspect-[4/3] w-full bg-black/40"/>
               ) : (
                 <div className="flex aspect-[4/3] items-center justify-center bg-gradient-to-br from-purple-500/15 to-cyan-500/10">
-                  {item.type==="audio"?<Music2 size={28} className="text-purple-300"/>:item.file&&!workspaceKind(item.file)?<Folder size={28} className="text-purple-200"/>:<FileText size={28} className="text-purple-200"/>}
+                  {item.type==="model"?<Box size={28} className="text-purple-300"/>:item.type==="audio"?<Music2 size={28} className="text-purple-300"/>:item.file&&!workspaceKind(item.file)?<Folder size={28} className="text-purple-200"/>:<FileText size={28} className="text-purple-200"/>}
                 </div>
               )}
               {item.type==="audio" && item.url && <audio controls preload="none" src={item.url} aria-label={item.name} className="h-9 w-full shrink-0"/>}
@@ -193,12 +203,13 @@ export function GalleryPanel() {
                     {(today||pinned)&&<button type="button" aria-label={`${hidden?'Mostrar':'Ocultar'} acceso a ${item.name}`} title={hidden?'Mostrar acceso de hoy':'Quitar acceso sin eliminar'} onClick={()=>changeShortcut(file.id,hidden?'show':'hide')} className="flex items-center gap-1 rounded-md border border-white/10 px-1.5 py-1 text-[10px] text-white/60 hover:bg-white/10">{hidden?<Eye size={11}/>:<EyeOff size={11}/>} {hidden?'Mostrar':'Ocultar'}</button>}
                   </div>;
                 })()}
-                <button type="button" onClick={()=>item.file?openDocument(item.file):openMedia(item)}
-                  aria-label={(item.file?"Abrir documento ":item.url?.startsWith("https:")?"Abrir archivo ":"Descargar ")+item.name}
+                <button type="button" onClick={()=>item.canvas?handleCanvas(item.canvas):item.file?openDocument(item.file):openMedia(item)}
+                  aria-label={(item.canvas?.format==="project"?"Abrir modelo ":item.file?"Abrir documento ":item.url?.startsWith("https:")?"Abrir archivo ":"Descargar ")+item.name}
                   className="mt-1 flex items-center justify-center gap-1 rounded-lg border border-purple-400/20 bg-purple-500/10 px-2 py-1.5 text-[10px] text-purple-100 hover:bg-purple-500/20">
                   {item.file?<FileText size={12}/>:<Download size={12}/>}
-                  {item.file?"Abrir en Canvas":item.url?.startsWith("https:")?"Abrir archivo":"Descargar"}
+                  {item.canvas?.format==="project"?"Abrir modelo":item.file?"Abrir en Canvas":item.url?.startsWith("https:")?"Abrir archivo":"Descargar"}
                 </button>
+                {item.canvas&&<button type="button" onClick={()=>removeCanvas(item.canvas!)} aria-label={"Eliminar "+item.name} className="flex justify-center items-center gap-1 rounded-lg border border-white/10 px-2 py-1 text-[10px] text-white/60 hover:text-red-300"><Trash2 size={11}/> Eliminar</button>}
               </div>
             </article>
           ))}

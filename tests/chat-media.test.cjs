@@ -15,6 +15,8 @@ function fixture({ loggedIn = true, mode = 'online', reply } = {}) {
     },
   });
   const { useAppStore: store } = load('lib/store.ts', {
+    './canvas-intent': load('lib/canvas-intent.ts',{'./visual-project':{originals:new WeakMap()}}),
+    './canvas-creations': {openAdvancedCanvas:()=>{}},
     './chat-artifacts': load('lib/chat-artifacts.ts',{'./artifacts':{},'./response-sanitizer':{}}),
     './chat-session': load('lib/chat-session.ts'),
     zustand: require('zustand'), 'zustand/middleware': require('zustand/middleware'),

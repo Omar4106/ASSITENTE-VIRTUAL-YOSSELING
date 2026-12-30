@@ -17,6 +17,7 @@ import { CinematicBackground } from '@/components/background/CinematicBackground
 import { ClientOnly } from '@/components/ui/ClientOnly';
 import { VisualStudio } from '@/components/workspace/VisualStudio';
 import { WorkspaceCanvas } from '@/components/workspace/WorkspaceCanvas';
+import { AdvancedCanvasEntry } from '@/components/workspace/AdvancedCanvasEntry';
 import { X } from 'lucide-react';
 
 const AdvancedTools = dynamic(
@@ -440,6 +441,7 @@ export default function Home() {
           )}
 
           <VisualStudio />
+          <AdvancedCanvasEntry />
           {!shouldShowWorkspace && <MobileNav />}
         </div>
           </ClientOnly>

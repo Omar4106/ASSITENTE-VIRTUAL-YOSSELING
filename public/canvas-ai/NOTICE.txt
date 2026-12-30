@@ -1,0 +1,1 @@
+U²-NetP: Xuebin Qin et al., Apache-2.0, https://github.com/xuebinqin/U-2-Net ; ONNX conversion distributed by rembg official release v0.0.0, checksum MD5 8e83ca70e441ab06c318d82300c84806. ONNX Runtime Web 1.31.1: Microsoft Corporation, MIT. Source: https://github.com/microsoft/onnxruntime. All inference is on-device. See license and third-party notice files.

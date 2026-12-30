@@ -43,6 +43,7 @@ import { CodeEditor } from '@/components/workspace/CodeEditor';
 import { WebContainerRunner } from '@/components/workspace/WebContainerRunner';
 import { SlideDeckPreview, SpreadsheetPreview, parseSlideDeck, parseSpreadsheet } from '@/components/workspace/ArtifactPreview';
 import { RequestEdit } from './RequestEdit';
+import { AdvancedCanvasButton } from './AdvancedCanvasEntry';
 import { editableKind, extractReadableTitle, projectKeyFromPath, uniqueArtifactPath } from '@/lib/artifacts';
 import { fillTemplate, OFFICE_STARTERS, templateFields } from '@/lib/artifact-templates';
 import { designs, transitions, styleWeb, tableRow, editableTables, type Design, type Transition } from '@/lib/studio';
@@ -1231,6 +1232,7 @@ export function WorkspaceCanvas({
             ))}
           </nav>
           <div className="flex min-w-0 items-center justify-end gap-1">
+            <AdvancedCanvasButton />
             <button
               type="button"
               onClick={() => githubRepo ? void handleGithubCommit() : setGithubDialogOpen(true)}
@@ -1452,6 +1454,7 @@ export function WorkspaceCanvas({
         </nav>
 
         <div className="flex min-w-0 items-center justify-end gap-1">
+            <AdvancedCanvasButton />
           <button
             type="button"
             onClick={() => githubRepo ? void handleGithubCommit() : setGithubDialogOpen(true)}

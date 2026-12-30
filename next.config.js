@@ -84,6 +84,8 @@ const nextConfig = {
         source: '/(.*)',
         headers: securityHeaders,
       },
+      { source: '/canvas-ai/:path*', headers: [{key:'Content-Security-Policy',value: "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; worker-src 'self'; object-src 'none'"}] },
+      { source: '/canvas-ai/:asset(u2netp\.onnx|ort-wasm-simd-threaded\.wasm|ort-wasm-simd-threaded\.mjs|ort\.wasm\.min\.mjs)', headers: [{key:'Cache-Control',value:'public, max-age=86400'}] },
     ];
   },
 };

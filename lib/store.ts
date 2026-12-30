@@ -10,6 +10,8 @@ import { enqueue } from '@/lib/download-queue';
 import { openTaskPanel } from '@/lib/task-panel';
 import { notifyTask } from '@/lib/task-notice';
 import { create } from 'zustand';
+import { canvasPhotoIntent, canvasFiles } from './canvas-intent';
+import { openAdvancedCanvas } from './canvas-creations';
 import { subscribeWithSelector } from 'zustand/middleware';
 import type {
   Chat, Message, MemoryItem, AppSettings, Provider,
@@ -465,6 +467,20 @@ export const useAppStore = create<AppState>()(
       }));
       const controller = new AbortController();
       set({ abortController: controller });
+      const canvasView = !options?.mediaMode && canvasPhotoIntent(content, Boolean(files?.some(f=>/^image\/(png|jpeg|webp)$/i.test(f.type))));
+      if (canvasView && files) {
+        try {
+          const source = await canvasFiles(files);
+          if (controller.signal.aborted) return;
+          await persistAssistantMessage(String(chatId), assistantMsg.id, 'Abriendo el laboratorio de modelado '+(canvasView===1?'2D':'3D')+' con tus fotos. El motor preparará el recorte y generará el modelo localmente.');
+          if(!controller.signal.aborted)openAdvancedCanvas(undefined,source,canvasView);
+        } catch(e) {
+          await persistAssistantMessage(String(chatId), assistantMsg.id, e instanceof Error? e.message:'No se pudo abrir el laboratorio.');
+        } finally {
+          if(get().abortController===controller)set({isStreaming:false,abortController:null});
+        }
+        return;
+      }
       if (!requestedMediaMode && !files?.length) {
         await learnPreferences(content);
         if (controller.signal.aborted) {

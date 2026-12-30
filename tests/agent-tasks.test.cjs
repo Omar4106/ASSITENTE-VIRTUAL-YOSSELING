@@ -53,6 +53,8 @@ test('un plan de Gmail exige confirmar y no reutiliza la aprobación en otra cue
     }
   };
   const store = load('lib/store.ts',{
+    './canvas-intent': load('lib/canvas-intent.ts',{'./visual-project':{originals:new WeakMap()}}),
+    './canvas-creations': {openAdvancedCanvas:()=>{}},
     './chat-artifacts':load('lib/chat-artifacts.ts',{'./artifacts':{},'./response-sanitizer':{}}),
     './chat-session':load('lib/chat-session.ts'),
     zustand:deps.zustand,'zustand/middleware':require('zustand/middleware'),

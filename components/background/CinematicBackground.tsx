@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useCallback, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useCallback, useSyncExternalStore, useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
 import { useAppStore } from '@/lib/store';
 import { NebulaCanvas } from './NebulaCanvas';
@@ -25,7 +25,9 @@ export function CinematicBackground() {
   const animatedBackground = useAppStore((s) => s.settings.animatedBackground);
   const reduceMotion = useReducedMotion();
   const compatible = useSyncExternalStore(subscribeCompatibility,mobileCompatible,serverCompatible);
-  const animate = animatedBackground && !reduceMotion && !compatible;
+  const [canvasActive,setCanvasActive]=useState(false);
+  useEffect(()=>{const change=(e:Event)=>setCanvasActive(Boolean((e as CustomEvent<boolean>).detail));window.addEventListener('yosseling:canvas-active',change);return ()=>window.removeEventListener('yosseling:canvas-active',change);},[]);
+  const animate = animatedBackground && !reduceMotion && !compatible && !canvasActive;
   const light = useAppStore((s) => s.settings.theme === 'light');
 
   const mouseRef = useRef({ x: 0.5, y: 0.5 });
