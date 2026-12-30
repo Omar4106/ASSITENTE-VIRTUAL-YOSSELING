@@ -4,6 +4,9 @@ import { BROWSER_UA_DESKTOP, type MediaFormat } from '@/lib/services/media/types
 import { tryRapidApi } from '@/lib/services/media/rapidapi';
 import { tryCobaltInstances } from '@/lib/services/media/cobalt';
 import { tryBtchDownloader } from '@/lib/services/media/btch';
+import { tryFacebook } from '@/lib/services/media/facebook';
+import { tryLoaderTo } from '@/lib/services/media/loader';
+import { tryTikwm } from '@/lib/services/media/tikwm';
 import { tryTwitter } from '@/lib/services/media/twitter';
 import { cleanSocialLink, youtubeId } from '@/lib/social-links';
 import { tryYouTube, YouTubeAccessRequired, YouTubeUnavailable, YouTubeTemporaryError } from '@/lib/services/media/youtube';
@@ -12,14 +15,13 @@ import type { ExtractResult } from '@/lib/services/media/types';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 const SHORTENER_DOMAINS =
   /vt\.tiktok\.com|vm\.tiktok\.com|instagr\.am|fb\.watch|fb\.gg|youtu\.be|facebook\.com\/share|t\.co|pin\.it|redd\.it/i;
 
 const SOCIAL_URL_PATTERN =
   /^https?:\/\/(?:(?:www|m|mobile)\.)?(?:vt\.tiktok\.com|vm\.tiktok\.com|tiktok\.com|instagram\.com|instagr\.am|reel\.instagram\.com|facebook\.com|fb\.watch|fb\.gg|fb\.com|youtu\.be|youtube\.com|twitter\.com|x\.com|t\.co|pinterest\.com|pin\.it|reddit\.com|redd\.it)(?:\/[^\s]*)?(?:\?[^\s]*)?(?:#[^\s]*)?$/i;
-
-const TIKWM_API = 'https://www.tikwm.com/api';
 
 const BROWSER_HEADERS: Record<string, string> = {
   Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
@@ -28,11 +30,6 @@ const BROWSER_HEADERS: Record<string, string> = {
 };
 
 const MAX_HTML_BYTES = 256 * 1024;
-
-interface TikwmResponse {
-  code: number;
-  data?: { play?: string; wmplay?: string; music?: string; title?: string };
-}
 
 interface DirectCobaltResponse {
   status?: string;
@@ -255,30 +252,6 @@ function isHttpsUrl(value: string): boolean {
   }
 }
 
-async function tryTikwm(url: string, format: MediaFormat) {
-  if (!/tiktok\.com/i.test(url)) return null;
-  try {
-    const params = new URLSearchParams({ url, hd: '1' });
-    const res = await fetch(`${TIKWM_API}/?${params.toString()}`, {
-      method: 'GET',
-      headers: { 'User-Agent': BROWSER_UA_DESKTOP },
-      signal: AbortSignal.timeout(15000),
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as TikwmResponse;
-    if (data.code !== 0 || !data.data) return null;
-    if (format === 'mp3') {
-      if (!data.data.music) return null;
-      return { directUrl: data.data.music, filename: `yosseling_audio_${Date.now()}.mp3` };
-    }
-    const videoUrl = data.data.play ?? data.data.wmplay;
-    if (!videoUrl) return null;
-    return { directUrl: videoUrl, filename: `yosseling_video_${Date.now()}.mp4` };
-  } catch {
-    return null;
-  }
-}
-
 function safeHostname(url: string): string {
   try {
     return new URL(url).hostname.replace(/^www\./i, '').toLowerCase();
@@ -295,7 +268,7 @@ function downloadSuccessResponse(
 ) {
   const proxyUrl = result.mediaToken
     ? buildLocalProxyUrl(result.mediaToken, result.filename, format)
-    : buildProxyUrl(req, result.directUrl, result.filename, format);
+    : buildProxyUrl(req, result.directUrl, result.filename, format, result.mimeType);
   return NextResponse.json(
     {
       success: true,
@@ -321,12 +294,22 @@ function buildLocalProxyUrl(token: string, filename: string, format: MediaFormat
   return `/api/media-proxy?${params.toString()}`;
 }
 
-function buildProxyUrl(_req: NextRequest, directUrl: string, filename: string, format: MediaFormat): string {
+function buildProxyUrl(
+  _req: NextRequest,
+  directUrl: string,
+  filename: string,
+  format: MediaFormat,
+  mimeType?: string,
+): string {
   const params = new URLSearchParams({
     u: directUrl,
     f: filename,
     fmt: format,
   });
+  // Algunos orígenes (audio DASH de Facebook) etiquetan el audio como video/mp4.
+  // Solo se permite declarar un MIME de audio cuando se pidió MP3.
+  const audioMime = format === 'mp3' ? (mimeType ?? '').split(';')[0].trim().toLowerCase() : '';
+  if (/^audio\/[a-z0-9.+-]+$/.test(audioMime)) params.set('mime', audioMime);
   // Ruta relativa al mismo origen: funciona igual en localhost y a través del túnel HTTPS.
   return `/api/media-proxy?${params.toString()}`;
 }
@@ -372,13 +355,27 @@ export async function POST(req: NextRequest) {
     const cleanedUrl = normalizeYouTubeUrl(normalizeTwitterUrl(stripTrackingParams(url)));
     const resolvedUrl = normalizeTwitterUrl(stripTrackingParams(await resolveShortenedUrl(cleanedUrl)));
 
-    // 1. Extractores nativos verificados (X/Twitter y YouTube)
-    if (/(^|\.)((twitter|x)\.com)$/i.test(safeHostname(resolvedUrl))) {
+    const host = safeHostname(resolvedUrl);
+    const isYouTube = /(^|\.)((youtube\.com)|youtu\.be)$/i.test(host);
+    const isFacebook = /(^|\.)((facebook\.com)|(fb\.watch)|(fb\.gg)|(fb\.com))$/i.test(host);
+    const isInstagram = /(^|\.)((instagram\.com)|(instagr\.am))$/i.test(host);
+    const isTikTok = /(^|\.)tiktok\.com$/i.test(host);
+    const hosted =
+      process.env.VERCEL === '1' ||
+      Boolean(process.env.VERCEL_ENV) ||
+      process.env.YOSSELING_REQUIRE_ALLOWLIST === '1';
+
+    // 1. Extractores nativos verificados (X/Twitter)
+    if (/(^|\.)((twitter|x)\.com)$/i.test(host)) {
       const result = await tryTwitter(resolvedUrl, format);
       if (result) return downloadSuccessResponse(req, result, format, 'fxtwitter');
     }
 
-    if (/(^|\.)((youtube\.com)|youtu\.be)$/i.test(safeHostname(resolvedUrl))) {
+    // 2. YouTube: MP4 combinado/MP3 real vía loader.to; InnerTube y yt-dlp como respaldo
+    if (isYouTube) {
+      const loaderResult = await tryLoaderTo(resolvedUrl, format);
+      if (loaderResult) return downloadSuccessResponse(req, loaderResult, format, 'loader-to');
+
       let innerTubeError: unknown = null;
       try {
         const result = await tryYouTube(resolvedUrl, format);
@@ -387,40 +384,55 @@ export async function POST(req: NextRequest) {
         innerTubeError = error;
       }
 
-      const hosted = process.env.VERCEL === "1" || Boolean(process.env.VERCEL_ENV) || process.env.YOSSELING_REQUIRE_ALLOWLIST === "1";
       const fallback = hosted ? null : await tryYouTubeYtDlp(resolvedUrl, format, req.signal);
       if (fallback) return downloadSuccessResponse(req, fallback, format, 'youtube-yt-dlp');
       if (innerTubeError) throw innerTubeError;
     }
 
-    // 1b. Fallback directo a Cobalt API (FB, IG, X)
+    // 3. Facebook: plugin público (hd/sd MP4 y audio DASH) y loader.to como respaldo
+    if (isFacebook) {
+      const facebookResult = await tryFacebook(resolvedUrl, format);
+      if (facebookResult) return downloadSuccessResponse(req, facebookResult, format, 'facebook-plugin');
+      const loaderResult = await tryLoaderTo(resolvedUrl, format);
+      if (loaderResult) return downloadSuccessResponse(req, loaderResult, format, 'loader-to');
+    }
+
+    // 4. TikTok: TikWM primero (rápido y sin marca de agua) y loader.to como respaldo
+    if (isTikTok) {
+      const tikwmResult = await tryTikwm(resolvedUrl, format);
+      if (tikwmResult) return downloadSuccessResponse(req, tikwmResult, format, 'tikwm');
+      const loaderResult = await tryLoaderTo(resolvedUrl, format);
+      if (loaderResult) return downloadSuccessResponse(req, loaderResult, format, 'loader-to');
+    }
+
+    // 5. Instagram: loader.to para MP4/MP3 públicos
+    if (isInstagram) {
+      const loaderResult = await tryLoaderTo(resolvedUrl, format);
+      if (loaderResult) return downloadSuccessResponse(req, loaderResult, format, 'loader-to');
+    }
+
+    // 6. Respaldo directo a Cobalt API
     const directCobaltResult = await tryDirectCobalt(resolvedUrl, format);
     if (directCobaltResult) {
       return downloadSuccessResponse(req, directCobaltResult, format, 'direct-cobalt');
     }
 
-    // 2. btch-downloader
+    // 7. btch-downloader
     const btchResult = await tryBtchDownloader(resolvedUrl, format);
     if (btchResult) {
       return downloadSuccessResponse(req, btchResult, format, 'btch');
     }
 
-    // 3. Cobalt mirrors
+    // 8. Cobalt mirrors
     const cobaltResult = await tryCobaltInstances(resolvedUrl, format);
     if (cobaltResult) {
       return downloadSuccessResponse(req, cobaltResult, format, 'cobalt');
     }
 
-    // 4. RapidAPI
+    // 9. RapidAPI
     const rapidResult = await tryRapidApi(resolvedUrl, format);
     if (rapidResult) {
       return downloadSuccessResponse(req, rapidResult, format, 'rapidapi');
-    }
-
-    // 5. TikWM for TikTok
-    const tikwmResult = await tryTikwm(resolvedUrl, format);
-    if (tikwmResult) {
-      return downloadSuccessResponse(req, tikwmResult, format, 'tikwm');
     }
 
     return NextResponse.json(

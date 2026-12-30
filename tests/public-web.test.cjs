@@ -57,7 +57,7 @@ test('conserva IP validada, Host y nombre TLS en un salto público', async () =>
 test('proxy rechaza HTML y archivos grandes, mantiene rangos multimedia', async () => {
   const f = fixture([
     [200, { 'content-type': 'text/html' }],
-    [200, { 'content-length': '500000000' }],
+    [200, { 'content-length': '600000000' }],
     [206, { 'content-type': 'video/mp4', 'content-range': 'bytes 0-2/5' }, 'abc'],
     [200, { 'content-type': 'audio/mp4' }, 'audio'],
   ]);

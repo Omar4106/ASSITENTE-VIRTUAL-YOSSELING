@@ -49,27 +49,27 @@ function collectHttpUrls(payload: unknown, depth = 0): string[] {
   return [];
 }
 
-function pickMediaUrl(data: unknown, format: MediaFormat): string | null {
+function fieldUrl(record: Record<string, unknown>, names: string[]): string | null {
+  const entries = Object.entries(record);
+  for (const name of names) {
+    const match = entries.find(([key]) => key.toLowerCase() === name);
+    const url = httpUrl(match?.[1]);
+    if (url) return url;
+  }
+  return null;
+}
+
+export function pickMediaUrl(data: unknown, format: MediaFormat): string | null {
   const record = asRecord(data);
   if (record) {
     if (format === 'mp3') {
-      const audio =
-        httpUrl(record.mp3) ??
-        httpUrl(record.audio) ??
-        httpUrl(record.music) ??
-        httpUrl(record.sound) ??
-        httpUrl(record.audioUrl);
+      const audio = fieldUrl(record, ['mp3', 'audio', 'music', 'sound', 'audiourl', 'audio_url', 'mp3_url']);
       if (audio) return audio;
     } else {
-      const video =
-        httpUrl(record.mp4) ??
-        httpUrl(record.hd) ??
-        httpUrl(record.sd) ??
-        httpUrl(record.nowm) ??
-        httpUrl(record.wm) ??
-        httpUrl(record.video) ??
-        httpUrl(record.url) ??
-        httpUrl(record.link);
+      const video = fieldUrl(record, [
+        'mp4', 'hd', 'sd', 'nowm', 'wm', 'video', 'url', 'link',
+        'normal_video', 'normalvideo', 'hd_video', 'hdvideo', 'video_url',
+      ]);
       if (video) return video;
     }
   }

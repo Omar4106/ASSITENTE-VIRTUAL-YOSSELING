@@ -12,7 +12,8 @@ function safeFilename(name: string, fallbackExt: string): string {
   return (stem || 'yosseling_media') + '.' + fallbackExt;
 }
 
-const MAX_BYTES = 256 * 1024 * 1024;
+// Los MP3 de 320 kbps de vídeos largos (p. ej. 2 h) rondan los 280 MB.
+const MAX_BYTES = 512 * 1024 * 1024;
 
 function parseRangeHeader(value: string | null): { start: number; end?: number } | null {
   if (!value) return null;
@@ -143,6 +144,11 @@ export async function GET(req: NextRequest) {
   const target = req.nextUrl.searchParams.get('u') ?? '';
   const filenameParam = req.nextUrl.searchParams.get('f') ?? 'yosseling_media.mp4';
   const format = (req.nextUrl.searchParams.get('fmt') ?? 'mp4').toLowerCase();
+  const requestedMime = (req.nextUrl.searchParams.get('mime') ?? '').split(';')[0].trim().toLowerCase();
+  // Algunos orígenes (audio DASH de Facebook) sirven audio con Content-Type video/mp4.
+  // Solo se admite sobrescribir el MIME cuando la extracción pidió audio (MP3).
+  const forcedAudioMime =
+    format === 'mp3' && /^audio\/[a-z0-9.+-]+$/.test(requestedMime) ? requestedMime : '';
   const localToken = req.nextUrl.searchParams.get('yt');
   if (localToken !== null) {
     if (process.env.VERCEL === "1" || Boolean(process.env.VERCEL_ENV) || process.env.YOSSELING_REQUIRE_ALLOWLIST === "1") return NextResponse.json({error:"El archivo local no existe en el servicio alojado."},{status:404});
@@ -191,11 +197,12 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ success: false, error: message }, { status });
     }
 
-    const contentType = (upstream.headers.get('content-type') || 'application/octet-stream').split(';')[0].trim().toLowerCase();
-    if (!/^(?:(?:video|audio)\/[a-z0-9.+-]+|application\/octet-stream)$/.test(contentType)) {
+    const upstreamContentType = (upstream.headers.get('content-type') || 'application/octet-stream').split(';')[0].trim().toLowerCase();
+    if (!/^(?:(?:video|audio)\/[a-z0-9.+-]+|application\/octet-stream)$/.test(upstreamContentType)) {
       await upstream.body.cancel().catch(() => undefined);
       return NextResponse.json({ success: false, error: 'El enlace no contiene audio o vídeo.' }, { status: 415 });
     }
+    const contentType = forcedAudioMime || upstreamContentType;
     const types: Record<string, string> = {
       'video/mp4': 'mp4', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/mpeg': 'mp3',
       'audio/webm': 'webm', 'video/webm': 'webm', 'audio/ogg': 'ogg', 'audio/wav': 'wav',
