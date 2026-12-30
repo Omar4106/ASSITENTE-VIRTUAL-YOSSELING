@@ -50,3 +50,15 @@ test('una sola vista no proyecta la cara frontal a zonas ocultas',()=>{
  for(let i=0;i<mesh.positions.length/3;i++){const nz=mesh.normals[3*i+2],u=mesh.uv[2*i];if(u<.5)known++;else unknown++; if(nz<-.9){rear++;assert(u>=.5,'back samples the neutral tile')}}
  assert(known>0&&unknown>0&&rear>0)
 });
+
+
+test('distingue descripcion de modelo y preguntas o documentos',()=>{
+ const {canvasTextIntent}=load('lib/canvas-intent.ts',{'./visual-project':{originals:new WeakMap()}});
+ const history=[{role:'user',content:'Me ayudas a crear mi avatar o modelo 3D'},{role:'assistant',content:'Para crear tu modelo 3D, describe el sujeto y sus rasgos'}];
+ assert.equal(canvasTextIntent(history[0].content).description,null);
+ assert.equal(canvasTextIntent('Soy alta, cabello rizado y ropa azul',history).view,2);
+ assert.equal(canvasTextIntent('3D soy alta con cabello rizado').view,2);
+ assert.equal(canvasTextIntent('Crea un modelo 3D de un robot').view,2);
+ assert.equal(canvasTextIntent('Crea un modelo 2D de un gato').view,1);
+ for(const prompt of ['Como funciona un modelo 3D','No quiero crear un modelo 3D','Crea un documento PDF sobre modelos 3D','Cambia de tema','Que es 3D','Crea una imagen de una flor'])assert.equal(canvasTextIntent(prompt,history),null,prompt);
+});

@@ -10,7 +10,7 @@ import { enqueue } from '@/lib/download-queue';
 import { openTaskPanel } from '@/lib/task-panel';
 import { notifyTask } from '@/lib/task-notice';
 import { create } from 'zustand';
-import { canvasPhotoIntent, canvasFiles } from './canvas-intent';
+import { canvasPhotoIntent, canvasFiles, canvasTextIntent, canvasReferencePrompt, generatedCanvasFile } from './canvas-intent';
 import { openAdvancedCanvas } from './canvas-creations';
 import { subscribeWithSelector } from 'zustand/middleware';
 import type {
@@ -406,11 +406,16 @@ export const useAppStore = create<AppState>()(
     sendMessage: async (content, files, options) => {
       const state = get();
       const localOnly = getRuntimeMode() === 'local';
-      const edit = !files?.length && !options?.mediaMode && (options?.editFileId || !state.pendingTemplateId)
+      const modelHistory = state.chats.find(c=>c.id===state.activeChatId && (c.section??'general')===(options?.section??state.activeConversationSection))?.messages??[];
+      const modelIntent = !files?.length && !options?.mediaMode && !options?.editFileId && !state.pendingTemplateId
+        ? canvasTextIntent(content,modelHistory) : null;
+      const edit = !modelIntent && !files?.length && !options?.mediaMode && (options?.editFileId || !state.pendingTemplateId)
         ? resolveEdit(state,content,options?.editFileId) : null;
-      const media = edit ? null : planChatMedia(content, files, options);
+      const media:ReturnType<typeof planChatMedia> = edit ? null : modelIntent?.description
+        ? {mediaMode:'image' as const,prompt:canvasReferencePrompt(modelIntent.description)}
+        : planChatMedia(content, files, options);
       const requestedMediaMode = media?.mediaMode;
-      if (!edit && !files?.length && !requestedMediaMode && !localOnly && get().agentMode && !usePlans.getState().active && splitGoals(content).length > 1) {
+      if (!modelIntent && !edit && !files?.length && !requestedMediaMode && !localOnly && get().agentMode && !usePlans.getState().active && splitGoals(content).length > 1) {
         return get().runAgentTask(content);
       }
       const section = options?.section ?? state.activeConversationSection;
@@ -479,6 +484,12 @@ export const useAppStore = create<AppState>()(
         } finally {
           if(get().abortController===controller)set({isStreaming:false,abortController:null});
         }
+        return;
+      }
+      if (modelIntent && !modelIntent.description) {
+        try {
+          await persistAssistantMessage(String(chatId),assistantMsg.id,'Para crear tu modelo '+(modelIntent.view===2?'3D':'2D')+', describe el sujeto, sus rasgos, ropa, colores y estilo. Generare una imagen de referencia y la abrire en el laboratorio. Si tienes una foto, puedes adjuntarla directamente.');
+        } finally { if(get().abortController===controller)set({isStreaming:false,abortController:null}); }
         return;
       }
       if (!requestedMediaMode && !files?.length) {
@@ -604,7 +615,17 @@ export const useAppStore = create<AppState>()(
           await verifyMedia(result, controller.signal);
           if (controller.signal.aborted) throw new Error('Solicitud cancelada.');
           if (state.authUser?.id === get().authUser?.id) {
-            await persistAssistantMessage(String(chatId), assistantMsg.id, result.content, result);
+            if(modelIntent && result.imageUrl){
+              let source:File|null=null;
+              try { source=await generatedCanvasFile(result.imageUrl,controller.signal); } catch(e) { if(controller.signal.aborted)throw e; }
+              if(controller.signal.aborted)throw new Error('Solicitud cancelada.');
+              if(state.authUser?.id!==get().authUser?.id)return;
+              const message=source
+                ? 'Referencia generada. Abriendo el laboratorio '+(modelIntent.view===2?'3D':'2D')+'. El modelo se construye a partir de la imagen; el volumen es aproximado.'
+                : 'Referencia generada. Descarga esta imagen y adjuntala para convertirla en modelo '+(modelIntent.view===2?'3D':'2D')+'. No pude importarla automaticamente.';
+              await persistAssistantMessage(String(chatId),assistantMsg.id,message,result);
+              if(source && !controller.signal.aborted && get().activeChatId===chatId && state.authUser?.id===get().authUser?.id)openAdvancedCanvas(undefined,[source],modelIntent.view);
+            } else await persistAssistantMessage(String(chatId), assistantMsg.id, result.content, result);
           }
           return;
         }
@@ -1066,7 +1087,7 @@ export const useAppStore = create<AppState>()(
     runAgentTask: async (goal, options) => {
       const role = options?.role ?? get().agentState.role;
       if (usePlans.getState().active || get().isStreaming || !goal.trim()) return;
-      if (getRuntimeMode() === 'local' || resolveEdit(get(), goal)) return get().sendMessage(goal);
+      if (getRuntimeMode() === 'local' || canvasTextIntent(goal,get().chats.find(c=>c.id===get().activeChatId && (c.section??'general')===get().activeConversationSection)?.messages??[]) || resolveEdit(get(), goal)) return get().sendMessage(goal);
       const parts = splitGoals(goal);
       set(s => ({ agentState: { ...s.agentState, role } }));
       const plan: Plan = { id: genId(), at: Date.now(), role, chat: get().activeChatId ?? undefined,

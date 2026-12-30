@@ -4,7 +4,7 @@ const load = require('./load-fixture.cjs');
 const photo = { type: 'image/png', dataUrl: 'data:image/png;base64,AA==' };
 
 function fixture({ loggedIn = true, mode = 'online', reply } = {}) {
-  const calls = [], saves = [];
+  const calls = [], saves = [], opened = [];
   const media = load('lib/chat-media.ts', {}, {
     navigator: { onLine: true },
     fetch: async (path, options) => {
@@ -15,8 +15,8 @@ function fixture({ loggedIn = true, mode = 'online', reply } = {}) {
     },
   });
   const { useAppStore: store } = load('lib/store.ts', {
-    './canvas-intent': load('lib/canvas-intent.ts',{'./visual-project':{originals:new WeakMap()}}),
-    './canvas-creations': {openAdvancedCanvas:()=>{}},
+    './canvas-intent': load('lib/canvas-intent.ts',{'./visual-project':{originals:new WeakMap()}},{fetch:async()=>new Response(new Uint8Array([137,80,78,71]),{headers:{'Content-Type':'image/png'}})}),
+    './canvas-creations': {openAdvancedCanvas:(...args)=>opened.push(args)},
     './chat-artifacts': load('lib/chat-artifacts.ts',{'./artifacts':{},'./response-sanitizer':{}}),
     './chat-session': load('lib/chat-session.ts'),
     zustand: require('zustand'), 'zustand/middleware': require('zustand/middleware'),
@@ -30,7 +30,7 @@ function fixture({ loggedIn = true, mode = 'online', reply } = {}) {
   });
   if (loggedIn) store.setState({ authUser: { id: 'fixture' } });
   const last = () => saves.at(-1).messages.at(-1);
-  return { store, media, calls, last, send: store.getState().sendMessage };
+  return { store, media, calls, last, opened, send: store.getState().sendMessage };
 }
 
 test('sendMessage guarda el resultado de los seis destinos sin reenviar el resto de datos', async () => {
@@ -96,4 +96,21 @@ test('detener la generación evita guardar una respuesta tardía', async () => {
   await send('Crea una imagen de prueba');
   assert.equal(last().imageUrl, undefined);
   assert.match(last().content, /detenida/);
+});
+
+
+test('avatar desde descripcion: invitado recibe referencia y se abre Canvas sin editar documentos', async()=>{
+ const {send,calls,last,opened,store}=fixture({loggedIn:false,reply:async()=>Response.json({success:true,imageUrl:'data:image/png;base64,iVBORw=='})});
+ await send('Me ayudas a crear mi avatar o modelo 3d');
+ assert.equal(calls.length,0);assert.match(last().content,/describe el sujeto/);
+ await send('3D soy alta, cabello rizado, ropa verde y actitud feliz');
+ assert.equal(calls.length,1);assert.equal(calls[0].path,'/api/generate-image');
+ assert.match(calls[0].body.prompt,/cabello rizado/);assert.equal(opened.length,1);
+ assert.equal(opened[0][2],2);assert.equal(opened[0][1][0].type,'image/png');
+ assert.match(last().content,/volumen es aproximado/);assert.equal(store.getState().isStreaming,false);
+});
+test('una descripcion 3D repetida tras un error no se confunde con editar un archivo', async()=>{
+ const {send,calls,last,opened}=fixture({loggedIn:false,reply:async()=>Response.json({success:true,imageUrl:'data:image/png;base64,iVBORw=='})});
+ await send('3D soy alta, cabello rizado, ropa verde y actitud feliz');
+ assert.equal(calls[0].path,'/api/generate-image');assert.equal(opened[0][2],2);assert.match(last().content,/Referencia generada/);
 });
